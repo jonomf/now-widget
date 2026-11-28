@@ -21,6 +21,10 @@ import com.jono.nowwidget.core.Link
 import com.jono.nowwidget.core.LinkKind
 import com.jono.nowwidget.core.Mood
 import com.jono.nowwidget.core.PALETTE
+import com.jono.nowwidget.core.Tracker
+import com.jono.nowwidget.core.TrackerKind
+import com.jono.nowwidget.core.TrackerPreset
+import com.jono.nowwidget.core.Trackers
 
 /** Add, edit, reorder and remove activities, links (people, places, contexts), moods or feelings. */
 class ManageActivity : Activity() {
@@ -43,6 +47,7 @@ class ManageActivity : Activity() {
                 MODE_LINKS -> "People, places and contexts"
                 MODE_MOODS -> "Moods"
                 MODE_TAGS -> "Feelings"
+                MODE_TRACKERS -> "Trackers"
                 else -> "Activities"
             }
             textSize = 24f
@@ -68,6 +73,7 @@ class ManageActivity : Activity() {
                     MODE_LINKS -> editLink(null)
                     MODE_MOODS -> editMood(null)
                     MODE_TAGS -> editTag(null)
+                    MODE_TRACKERS -> editTracker(null)
                     else -> editAct(null)
                 }
             }
@@ -132,6 +138,20 @@ class ManageActivity : Activity() {
                 items.forEachIndexed { i, t ->
                     val n = uses[t.id] ?: 0
                     list.addView(row(t.label, if (n == 0) "" else "Used $n times", null, i, ids, "feeling_tag") { editTag(t) })
+                }
+            }
+            MODE_TRACKERS -> {
+                hint.text = "Things to log now and then, from the Track section of the expand panel. Bed and Woke fill in your sleep when you forgot to tap 😴 Sleep; Exercise adds to 🏃 Move. Your order is the panel's."
+                addButton.text = "Add tracker"
+                val items = Store.allTrackers(this).filter { !it.archived }
+                val ids = items.map { it.id }
+                items.forEachIndexed { i, t ->
+                    val sub = listOfNotNull(
+                        TrackerKind.label(t.kind),
+                        t.options.takeIf { t.kind == TrackerKind.PICK && it.isNotEmpty() }?.joinToString(", "),
+                        t.unit.takeIf { it.isNotBlank() },
+                    ).joinToString(" · ")
+                    list.addView(row(t.label, sub, null, i, ids, "tracker") { editTracker(t) })
                 }
             }
             else -> {
@@ -403,7 +423,79 @@ class ManageActivity : Activity() {
         b.show()
     }
 
+    private fun editTracker(t: Tracker?) {
+        val box = dialogBox()
+        val name = field("Name", t?.name ?: "")
+        val emoji = field("Emoji (optional)", t?.emoji ?: "")
+        box.addView(name)
+        box.addView(emoji)
+        box.addView(label("Kind"))
+        val kinds = TrackerKind.ALL
+        val kindSpinner = Spinner(this).apply {
+            adapter = ArrayAdapter(this@ManageActivity, android.R.layout.simple_spinner_dropdown_item, kinds.map { TrackerKind.label(it) })
+            setSelection(kinds.indexOf(t?.kind ?: TrackerKind.TOGGLE).coerceAtLeast(0))
+        }
+        box.addView(kindSpinner)
+        val optionsLabel = label("Choices, one per line (start with an emoji to show it)")
+        val options = EditText(this).apply {
+            hint = "🚶 Walk\n🏃 Run"
+            setText(Trackers.optionsText(t?.options ?: emptyList()))
+            minLines = 3
+            inputType = android.text.InputType.TYPE_CLASS_TEXT or android.text.InputType.TYPE_TEXT_FLAG_MULTI_LINE or
+                android.text.InputType.TYPE_TEXT_FLAG_CAP_SENTENCES
+        }
+        val unitLabel = label("")
+        val unit = field("Unit, like kg or min", t?.unit ?: "")
+        box.addView(optionsLabel)
+        box.addView(options)
+        box.addView(unitLabel)
+        box.addView(unit)
+        fun showFor(kind: String) {
+            val pick = kind == TrackerKind.PICK
+            optionsLabel.visibility = if (pick) View.VISIBLE else View.GONE
+            options.visibility = if (pick) View.VISIBLE else View.GONE
+            val hasUnit = pick || kind == TrackerKind.NUMBER
+            unitLabel.text = if (pick) "Amount unit (optional; with one, each choice can have an amount, like 30 min)" else "Unit (optional)"
+            unitLabel.visibility = if (hasUnit) View.VISIBLE else View.GONE
+            unit.visibility = if (hasUnit) View.VISIBLE else View.GONE
+        }
+        showFor(t?.kind ?: TrackerKind.TOGGLE)
+        kindSpinner.onItemSelectedListener = object : android.widget.AdapterView.OnItemSelectedListener {
+            override fun onItemSelected(parent: android.widget.AdapterView<*>?, view: View?, position: Int, id: Long) {
+                showFor(kinds.getOrElse(position) { TrackerKind.TOGGLE })
+            }
+            override fun onNothingSelected(parent: android.widget.AdapterView<*>?) {}
+        }
+        if (t?.preset != null) box.addView(note(when (t.preset) {
+            TrackerPreset.BED, TrackerPreset.WOKE -> "Built in: it fills in your sleep line when there's no 😴 Sleep entry, or corrects one. Renaming it is fine."
+            else -> "Built in: it counts as exercise, with 🏃 Move. Renaming it is fine."
+        }))
+
+        val b = AlertDialog.Builder(this)
+            .setView(ScrollView(this).apply { addView(box) })
+            .setNegativeButton("Cancel", null)
+            .setPositiveButton("Save") { _, _ ->
+                val n = name.text.toString().trim()
+                if (n.isNotEmpty()) {
+                    val k = kinds.getOrElse(kindSpinner.selectedItemPosition) { TrackerKind.TOGGLE }
+                    val opts = if (k == TrackerKind.PICK) Trackers.parseOptions(options.text.toString()) else emptyList()
+                    val u = if (k == TrackerKind.PICK || k == TrackerKind.NUMBER) unit.text.toString().trim() else ""
+                    Store.saveTracker(this, t?.id, n, Fmt.firstGrapheme(emoji.text.toString()), k, opts, u)
+                    changed()
+                }
+            }
+        if (t != null) {
+            b.setNeutralButton("Remove") { _, _ ->
+                // Its readings stay in the log, under its name.
+                Store.archive(this, "tracker", t.id)
+                changed()
+            }
+        }
+        b.show()
+    }
+
     companion object {
+        const val MODE_TRACKERS = "trackers"
         const val EXTRA_MODE = "mode"
         const val MODE_ACTIVITIES = "activities"
         const val MODE_LINKS = "links"

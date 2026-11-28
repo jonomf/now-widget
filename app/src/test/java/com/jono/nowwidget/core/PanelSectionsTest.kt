@@ -11,8 +11,10 @@ class PanelSectionsTest {
 
     @Test
     fun whichSectionsShow() {
-        assertEquals(listOf(Section.DOING, Section.AT, Section.WITH, Section.FEELING), PanelSections.visible(idle = false, flowRunning = false))
-        assertEquals(listOf(Section.DOING, Section.FEELING), PanelSections.visible(idle = true, flowRunning = false))
+        assertEquals(listOf(Section.DOING, Section.AT, Section.WITH, Section.FEELING, Section.TRACK), PanelSections.visible(idle = false, flowRunning = false))
+        assertEquals(listOf(Section.DOING, Section.FEELING, Section.TRACK), PanelSections.visible(idle = true, flowRunning = false))
+        assertEquals(listOf(Section.DOING, Section.AT, Section.WITH, Section.FEELING), PanelSections.visible(idle = false, flowRunning = false, tracking = false))
+        assertEquals(listOf(Section.DOING, Section.FEELING), PanelSections.visible(idle = true, flowRunning = false, tracking = false))
         assertEquals(emptyList<Section>(), PanelSections.visible(idle = false, flowRunning = true))
         assertEquals(emptyList<Section>(), PanelSections.visible(idle = true, flowRunning = true))
     }
@@ -25,6 +27,9 @@ class PanelSectionsTest {
         assertNull(PanelSections.latestCheckIn(ms, 9, null))
         // Imported ones don't count.
         assertEquals(1L, PanelSections.latestCheckIn(ms, 7, null, imported = setOf(2L, 3L))!!.id)
+        // Nor do tracker readings: tapping a feeling word must never change one.
+        val withReading = ms + m(6, 900, 7).copy(kind = MomentKind.TRACKER)
+        assertEquals(3L, PanelSections.latestCheckIn(withReading, 7, null)!!.id)
     }
 
     @Test

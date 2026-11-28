@@ -1,7 +1,10 @@
 package com.jono.nowwidget
 
 import android.app.Activity
+import android.app.TimePickerDialog
 import android.content.Intent
+import android.text.format.DateFormat
+import android.widget.Toast
 import android.widget.LinearLayout
 import android.widget.TextView
 import com.jono.nowwidget.core.FreeWrite
@@ -12,6 +15,11 @@ import com.jono.nowwidget.core.PanelSections
 import com.jono.nowwidget.core.PanelSections.Section
 import com.jono.nowwidget.core.StartShift
 import com.jono.nowwidget.core.Together
+import com.jono.nowwidget.core.DiaryDay
+import com.jono.nowwidget.core.Tracker
+import com.jono.nowwidget.core.TrackerKind
+import com.jono.nowwidget.core.Trackers
+import java.util.Calendar
 
 /**
  * The expand panel's sections, top to bottom, as ordinary views (so they scroll):
@@ -21,6 +29,9 @@ import com.jono.nowwidget.core.Together
  * - **With**: the people on it (highlighted), ranked people, ＋.
  * - **Feeling**: the latest check-in, the mood faces (a tap saves a feeling), the top feeling tags
  *   for that check-in, and 📝 for the full box.
+ * - **Track**: one chip per tracker. A toggle logs at a tap; the others open a small editor under
+ *   the chips (choices, − number ＋, a field; a time's Now / −15 / −30 / Set time…). Readings go on
+ *   today's diary day at now (or the chosen time), never on the lock screen.
  * Every change goes through the Store and redraws the widget, which redraws this.
  */
 class PanelBody(
@@ -31,19 +42,28 @@ class PanelBody(
     /** "Tap to: Switch · Add": in Add mode an activity tap adds or removes it as an extra. */
     private val addMode: Boolean = false,
     private val setAddMode: (Boolean) -> Unit = {},
+    /** The Track section's open editor, kept by the panel across redraws. */
+    private val track: TrackState = TrackState(),
+    private val redraw: () -> Unit = {},
 ) {
+    /** Which tracker's editor is open, and what's in it so far. */
+    class TrackState(var open: Long? = null, var draft: ReadingDraft = ReadingDraft())
+
+    private val trackers: List<Tracker> = Trackers.shown(Store.allTrackers(a))
+
     val view: LinearLayout = LinearLayout(a).apply {
         orientation = LinearLayout.VERTICAL
         setPadding(a.dp(16), a.dp(4), a.dp(16), a.dp(16))
     }
 
     init {
-        PanelSections.visible(idle = s.cur == null, flowRunning = s.flow != null).forEach { sec ->
+        PanelSections.visible(idle = s.cur == null, flowRunning = s.flow != null, tracking = trackers.isNotEmpty()).forEach { sec ->
             when (sec) {
                 Section.DOING -> doing()
                 Section.AT -> at()
                 Section.WITH -> with()
                 Section.FEELING -> feeling()
+                Section.TRACK -> track()
             }
         }
     }
@@ -228,6 +248,78 @@ class PanelBody(
         }
         tagRow.addView(a.chip("📝", false) {
             a.startActivity(Intent(a, NoteActivity::class.java))
+        })
+    }
+
+    // --- Track ---
+
+    private fun track() {
+        view.addView(a.label("Track"))
+        val day = DiaryDay.start(s.now)
+        val today = Store.readings(a, day, DiaryDay.add(day, 1))
+        val byId = Store.allTrackers(a).associateBy { it.id }
+        val logged = today.map { it.trackerId }.toSet()
+        if (track.open != null && trackers.none { it.id == track.open }) track.open = null
+        val row = wrap()
+        trackers.forEach { t ->
+            row.addView(a.chip(t.label, track.open == t.id) {
+                if (t.kind == TrackerKind.TOGGLE) {
+                    track.open = null
+                    save(t, System.currentTimeMillis(), "", null)
+                } else {
+                    if (track.open == t.id) {
+                        track.open = null
+                    } else {
+                        track.open = t.id
+                        track.draft = ReadingDraft()
+                    }
+                    redraw()
+                }
+            }.apply { if (track.open != t.id && t.id in logged) a.setChipLight(this) })
+        }
+        trackers.firstOrNull { it.id == track.open }?.let { editor(it) }
+        // Today's readings, newest first, so a tap shows it took.
+        if (today.isNotEmpty()) {
+            line(today.takeLast(6).reversed().joinToString(" · ") { r ->
+                Fmt.time(a, r.ts) + " " + Trackers.label(byId[r.trackerId], r.value, r.amount)
+            }, 12f, 0.7f)
+        }
+    }
+
+    private fun save(t: Tracker, ts: Long, value: String, amount: Double?) {
+        Store.addReading(a, t, ts, value, amount)
+        track.open = null
+        track.draft = ReadingDraft()
+        changed()
+    }
+
+    private fun editor(t: Tracker) {
+        if (t.kind == TrackerKind.TIME) {
+            val row = wrap()
+            Trackers.timeChoices(System.currentTimeMillis()).forEach { (label, ts) ->
+                row.addView(a.chip(label, false) { save(t, ts, "", null) })
+            }
+            row.addView(a.chip("Set time…", false) {
+                val c = Calendar.getInstance()
+                TimePickerDialog(a, { _, h, m ->
+                    save(t, Trackers.pickedTime(System.currentTimeMillis(), h, m), "", null)
+                }, c.get(Calendar.HOUR_OF_DAY), c.get(Calendar.MINUTE), DateFormat.is24HourFormat(a)).show()
+            })
+            return
+        }
+        val form = ReadingForm(a, t, track.draft)
+        view.addView(form.view)
+        val actions = wrap()
+        actions.addView(a.chip("Save", true) {
+            if (!form.valid()) {
+                Toast.makeText(a, if (t.kind == TrackerKind.PICK) "Pick one first" else "Fill it in first", Toast.LENGTH_SHORT).show()
+            } else {
+                save(t, System.currentTimeMillis(), form.value(), form.amount())
+            }
+        })
+        actions.addView(a.chip("Cancel", false) {
+            track.open = null
+            redraw()
         })
     }
 }

@@ -29,7 +29,12 @@ import com.jono.nowwidget.core.Moment
 import com.jono.nowwidget.core.Mood
 import com.jono.nowwidget.core.Span
 import com.jono.nowwidget.core.Together
+import com.jono.nowwidget.core.MomentKind
+import com.jono.nowwidget.core.Sleep
+import com.jono.nowwidget.core.Tracker
+import com.jono.nowwidget.core.Trackers
 import java.util.Calendar
+import java.util.TimeZone
 
 /**
  * One diary day (4am to 4am) at a time: what happened, with notes and feelings under the
@@ -39,6 +44,7 @@ class TimelineActivity : Activity() {
     private lateinit var dayLabel: TextView
     private lateinit var ribbon: RibbonView
     private lateinit var list: LinearLayout
+    private lateinit var sleepLine: TextView
     private lateinit var plannedButton: Button
     private lateinit var plannedRibbon: RibbonView
     private lateinit var plannedBox: LinearLayout
@@ -119,6 +125,8 @@ class TimelineActivity : Activity() {
                 bottomMargin = dp(8)
             },
         )
+        sleepLine = note("")
+        col.addView(sleepLine)
         col.addView(Button(this).apply {
             text = "Add something I forgot"
             setOnClickListener { edit(null) }
@@ -178,7 +186,15 @@ class TimelineActivity : Activity() {
         val links = Store.allLinks(this).associateBy { it.id }
         val moods = Store.allMoods(this).associateBy { it.id }
         val tags = Store.allTags(this).associateBy { it.id }
+        trackers = Store.allTrackers(this).associateBy { it.id }
         dayLabel.text = Fmt.day(day)
+        val health = Store.dayHealth(this, day, 1).firstOrNull()
+        val healthParts = listOfNotNull(
+            health?.sleep?.let { Sleep.text(it, TimeZone.getDefault()) },
+            health?.takeIf { it.exercised }?.let { "🏃 exercise " + Fmt.dur(it.exerciseMs) },
+        )
+        sleepLine.text = healthParts.joinToString("   ")
+        sleepLine.visibility = if (healthParts.isEmpty()) View.GONE else View.VISIBLE
         ribbon.set(spans, acts.mapValues { it.value.color }, day, end)
         drawPlanned(spans, acts)
 
@@ -331,7 +347,18 @@ class TimelineActivity : Activity() {
         }
     }
 
+    private var trackers: Map<Long, Tracker> = emptyMap()
+
     private fun momentRow(m: Moment, moods: Map<Long, Mood>, tags: Map<Long, FeelingTag>, indent: Boolean): TextView {
+        if (m.kind == MomentKind.TRACKER) {
+            return TextView(this).apply {
+                text = Fmt.time(this@TimelineActivity, m.ts) + " " + Trackers.label(m.trackerId?.let { trackers[it] }, m.value, m.amount)
+                textSize = 14f
+                maxLines = 2
+                setPadding(if (indent) dp(20) else 0, dp(4), 0, dp(4))
+                setOnClickListener { editReading(m) }
+            }
+        }
         val parts = listOf(
             Fmt.time(this, m.ts),
             moodFace(m.moodId?.let { moods[it] }),
@@ -548,6 +575,53 @@ class TimelineActivity : Activity() {
                     Store.deleteMoment(this, m.id)
                 }
                 changed()
+            }
+            .setNeutralButton("Delete") { _, _ ->
+                AlertDialog.Builder(this)
+                    .setMessage("Delete this?")
+                    .setNegativeButton("Cancel", null)
+                    .setPositiveButton("Delete") { _, _ ->
+                        Store.deleteMoment(this, m.id)
+                        changed()
+                    }
+                    .show()
+            }
+            .show()
+    }
+
+    /** A tracker reading: its time, and what it was (choice, amount, words); Save or Delete. */
+    private fun editReading(m: Moment) {
+        val t = m.trackerId?.let { trackers[it] }
+        var ts = m.ts
+        val timeButton = Button(this).apply { text = "At " + Fmt.time(this@TimelineActivity, ts) }
+        timeButton.setOnClickListener {
+            pickTime(ts) { picked ->
+                ts = picked
+                timeButton.text = "At " + Fmt.time(this, ts)
+            }
+        }
+        val draft = ReadingDraft(m.value, m.amount?.let { Trackers.number(it) } ?: "")
+        val form = t?.let { ReadingForm(this, it, draft) }
+        val box = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(20), dp(8), dp(20), 0)
+            addView(TextView(this@TimelineActivity).apply {
+                text = Trackers.label(t, m.value, m.amount)
+                textSize = 16f
+            })
+            addView(timeButton)
+            if (form != null) addView(form.view)
+        }
+        AlertDialog.Builder(this)
+            .setView(ScrollView(this).apply { addView(box) })
+            .setNegativeButton("Cancel", null)
+            .setPositiveButton("Save") { _, _ ->
+                if (form != null && !form.valid()) {
+                    Toast.makeText(this, "Not saved: it needs a choice or a value", Toast.LENGTH_SHORT).show()
+                } else {
+                    Store.updateReading(this, m, t, ts, form?.value() ?: m.value, if (form != null) form.amount() else m.amount)
+                    changed()
+                }
             }
             .setNeutralButton("Delete") { _, _ ->
                 AlertDialog.Builder(this)

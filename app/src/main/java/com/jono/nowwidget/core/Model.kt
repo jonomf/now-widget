@@ -70,7 +70,7 @@ object MomentKind {
     const val TRACKER = "tracker"
 }
 
-/** Something noted at a point in time: a note or a feeling. It may belong to an entry, or not. */
+/** Something noted at a point in time: a note, a feeling or a tracker reading. It may belong to an entry, or not. */
 data class Moment(
     val id: Long,
     val ts: Long,
@@ -80,7 +80,15 @@ data class Moment(
     val moodId: Long?,
     val entryId: Long?,
     val tags: List<Long> = emptyList(),
-)
+    /** A tracker reading's tracker (kind [MomentKind.TRACKER]); null for notes and feelings. */
+    val trackerId: Long? = null,
+    /** A reading's words (see [Trackers.valueFor]); '' otherwise. */
+    val value: String = "",
+    /** A reading's number; null when it has none. */
+    val amount: Double? = null,
+) {
+    val isReading: Boolean get() = kind == MomentKind.TRACKER && trackerId != null
+}
 
 /** Level 1 is the best, 5 the worst, as in Daylio. Several moods may share a level. */
 data class Mood(

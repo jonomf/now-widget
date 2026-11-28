@@ -185,3 +185,56 @@ object CalendarSetup {
             line.substring(0, i) to ref
         }.toMap()
 }
+
+/**
+ * "Suggest" in the calendar setup: picks calendars by name for what isn't set yet. Never changes a
+ * choice already made (a group with "No area" chosen counts as chosen), and never turns the export on.
+ */
+object CalendarSuggest {
+    const val LOG_NAME = "Log"
+
+    /** Each group's calendar names to try, in order. A group not listed tries a calendar of its own name. */
+    val AREA_NAMES: Map<String, List<String>> = mapOf(
+        "work" to listOf("Work"),
+        "people" to listOf("Friends & Fam", "Family"),
+        "play" to listOf("Entertainment", "Projects"),
+        "body" to listOf("Exercise"),
+        "life" to listOf("Errands", "House"),
+    )
+
+    /** What Suggest would set: the log calendar (null: leave it) and group → calendar for unmapped groups. */
+    data class Suggestion(val log: CalRow?, val areas: Map<String, CalRow>) {
+        val empty: Boolean get() = log == null && areas.isEmpty()
+    }
+
+    private fun norm(s: String) = s.trim().lowercase(java.util.Locale.ROOT)
+
+    /** Among calendars with the same name: synced and shown first, then the log calendar's account, then the lowest id. */
+    private fun best(rows: List<CalRow>, account: CalRow?): CalRow? =
+        rows.sortedWith(
+            compareBy<CalRow>({ if (it.synced && it.visible) 0 else 1 }, { if (account != null && it.account == account.account && it.accountType == account.accountType) 0 else 1 }, { it.id })
+        ).firstOrNull()
+
+    /**
+     * [rows]: the phone's calendars. [logSet]: a log calendar is already chosen (then it's left).
+     * [currentLog]: that calendar, if it resolves (areas prefer its account and never use it).
+     * [groups]: activity groups ('' is ungrouped, never suggested). [chosen]: groups that already have a choice.
+     */
+    fun suggest(rows: List<CalRow>, logSet: Boolean, currentLog: CalRow?, groups: List<String>, chosen: Set<String>): Suggestion {
+        val log = if (logSet) null else best(rows.filter { it.writable && !it.local && it.name.trim() == LOG_NAME }, null)
+        val logRow = currentLog ?: log
+        val usable = rows.filter { it.id != logRow?.id }
+        val areas = LinkedHashMap<String, CalRow>()
+        groups.map { it.trim() }.filter { it.isNotEmpty() && it !in chosen }.distinct().forEach { g ->
+            val names = AREA_NAMES[norm(g)] ?: listOf(g)
+            for (n in names) {
+                val hit = best(usable.filter { norm(it.name) == norm(n) }, logRow)
+                if (hit != null) {
+                    areas[g] = hit
+                    break
+                }
+            }
+        }
+        return Suggestion(log, areas)
+    }
+}

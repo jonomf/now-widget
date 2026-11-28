@@ -52,6 +52,8 @@ data class DayMoment(
     val text: String = "",
     /** Came in from a Daylio import, not from the phone's own log. */
     val imported: Boolean = false,
+    /** A tracker reading, as text ("😴 Woke", "🚶 Walk · 30 min"); blank for notes and feelings. */
+    val tracker: String = "",
 )
 
 /** Everything one diary day's note is made from. [month] is 1–12. */
@@ -64,6 +66,10 @@ data class DayData(
     val tz: TimeZone = TimeZone.getDefault(),
     /** Link title to the title of the vault note it is bound to by alias, where that differs. */
     val notes: Map<String, String> = emptyMap(),
+    /** The night that ended this day (see [Sleep]); null when nothing says. */
+    val sleep: SleepLine? = null,
+    /** Exercise that day (see [Exercise]), in ms; null or 0 when none. */
+    val exerciseMs: Long? = null,
 )
 
 /**
@@ -185,7 +191,8 @@ object ObsidianDay {
     /** The words after a moment's time, possibly over several lines; null when there's nothing. */
     fun momentText(m: DayMoment): String? {
         val title = m.title.replace("\r", " ").replace("\n", " ").trim()
-        val head = listOf(if (title.isEmpty()) "" else "**$title**", feelingPart(m)).filter { it.isNotEmpty() }
+        val reading = m.tracker.replace("\r", " ").replace("\n", " ").trim()
+        val head = listOf(if (title.isEmpty()) "" else "**$title**", reading, feelingPart(m)).filter { it.isNotEmpty() }
             .joinToString(" ")
         val text = m.text.replace("\r\n", "\n").replace('\r', '\n').trim().lines().joinToString("\n") { it.trimEnd() }
         return when {
@@ -259,11 +266,15 @@ object ObsidianDay {
                 totals[g] = (totals[g] ?: 0L) + (s.to - s.from)
             }
         }
-        if (totals.isNotEmpty()) {
+        val sleepMs = d.sleep?.ms?.takeIf { it > 0 }
+        val exercise = d.exerciseMs?.takeIf { it > 0 }
+        if (totals.isNotEmpty() || sleepMs != null || exercise != null) {
             out.add("")
             out.add("## totals")
-            out.add("- " + totals.entries.sortedByDescending { it.value }
+            if (totals.isNotEmpty()) out.add("- " + totals.entries.sortedByDescending { it.value }
                 .joinToString(" · ") { (g, ms) -> g + " " + formatDuration(ms) })
+            if (sleepMs != null) out.add("- Sleep " + Sleep.duration(sleepMs))
+            if (exercise != null) out.add("- Exercise " + formatDuration(exercise))
         }
         return out.joinToString("\n") + "\n"
     }

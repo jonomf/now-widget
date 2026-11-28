@@ -24,6 +24,9 @@ import com.jono.nowwidget.core.DiaryDay
 import com.jono.nowwidget.core.LinkKind
 import com.jono.nowwidget.core.StartShift
 import com.jono.nowwidget.core.Together
+import com.jono.nowwidget.core.Exercise
+import com.jono.nowwidget.core.Sleep
+import com.jono.nowwidget.core.Trackers
 import com.jono.nowwidget.core.levelFace
 import java.text.SimpleDateFormat
 import java.util.Calendar
@@ -99,6 +102,7 @@ class MainActivity : Activity() {
         col.addView(button("People, places and contexts") { manage(ManageActivity.MODE_LINKS) })
         col.addView(button("Moods") { manage(ManageActivity.MODE_MOODS) })
         col.addView(button("Feelings") { manage(ManageActivity.MODE_TAGS) })
+        col.addView(button("Trackers") { manage(ManageActivity.MODE_TRACKERS) })
         col.addView(
             note("Tap a different activity to switch. Switched by mistake? Tap the right one within a minute and the mistake disappears.")
         )
@@ -319,6 +323,7 @@ class MainActivity : Activity() {
         if (spans.isEmpty()) {
             stats.addView(note("Nothing logged in this period yet."))
             drawMoods(from, now)
+            drawHealth(from, now)
             return
         }
         if (periodDays == 1) {
@@ -395,6 +400,24 @@ class MainActivity : Activity() {
             }
         }
         drawMoods(from, now)
+        drawHealth(from, now)
+    }
+
+    /** Sleep (average night, from 😴 Sleep or Bed / Woke) and exercise days (🏃 Move or Exercise readings). */
+    private fun drawHealth(from: Long, now: Long) {
+        val days = Store.dayHealth(this, from, periodDays, now)
+        val nights = days.mapNotNull { it.sleep }
+        val exercised = days.count { it.exercised }
+        val avg = Sleep.average(nights)
+        if (avg == null && exercised == 0) return
+        stats.addView(subheading("Sleep and exercise"))
+        if (avg != null) {
+            val n = nights.count { it.ms != null }
+            stats.addView(note(if (periodDays == 1) "Slept " + Sleep.text(nights.first { it.ms != null }, java.util.TimeZone.getDefault()).removePrefix("😴 ")
+                else "😴 Sleep: average " + Sleep.duration(avg) + " over $n night" + (if (n == 1) "" else "s")))
+        }
+        val total = days.sumOf { it.exerciseMs }
+        stats.addView(note("🏃 Exercise: " + Exercise.daysText(exercised, periodDays) + (if (total > 0) " · " + Fmt.dur(total) else "")))
     }
 
     /** How you felt in the period: check-ins, the average mood (1 is best) and the top feelings. */
@@ -537,7 +560,9 @@ class MainActivity : Activity() {
         val refs = Store.refsFor(this)
         val entries = Store.spans(this, 0L, Long.MAX_VALUE).associateBy { it.entry.id }
         val f = SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.US)
-        val sb = StringBuilder("time,kind,mood,level,feelings,title,text,activity,people,place,context,also,doing\n")
+        val trackers = Store.allTrackers(this).associateBy { it.id }
+        // tracker, value, amount: a tracker reading's (last, so readers of the older columns are unaffected).
+        val sb = StringBuilder("time,kind,mood,level,feelings,title,text,activity,people,place,context,also,doing,tracker,value,amount\n")
         Store.moments(this, 0L, Long.MAX_VALUE).forEach { m ->
             val mood = m.moodId?.let { moods[it] }
             val e = m.entryId?.let { entries[it]?.entry }
@@ -559,6 +584,9 @@ class MainActivity : Activity() {
                 e?.contextId?.let { links[it]?.title } ?: "",
                 also.joinToString("; "),
                 e?.title ?: "",
+                m.trackerId?.let { trackers[it]?.name ?: "?" } ?: "",
+                m.value,
+                m.amount?.let { Trackers.number(it) } ?: "",
             )
             sb.append(Csv.line(fields)).append('\n')
         }

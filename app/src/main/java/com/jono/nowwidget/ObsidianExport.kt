@@ -17,6 +17,7 @@ import com.jono.nowwidget.core.DayMoment
 import com.jono.nowwidget.core.DayAct
 import com.jono.nowwidget.core.DaySpan
 import com.jono.nowwidget.core.Together
+import com.jono.nowwidget.core.Trackers
 import com.jono.nowwidget.core.DiaryDay
 import com.jono.nowwidget.core.LinkKind
 import com.jono.nowwidget.core.ObsidianDay
@@ -220,6 +221,7 @@ object ObsidianExport {
         val links = Store.allLinks(ctx).associateBy { it.id }
         val moods = Store.allMoods(ctx).associateBy { it.id }
         val tags = Store.allTags(ctx).associateBy { it.id }
+        val trackers = Store.allTrackers(ctx).associateBy { it.id }
         val runningId: Long? = Store.current(ctx)?.id
 
         /** Link title to the title of the note it's bound to by alias. */
@@ -269,9 +271,11 @@ object ObsidianExport {
                 title = mo.title,
                 text = mo.text,
                 imported = mo.id in imported,
+                tracker = if (mo.isReading) Trackers.label(mo.trackerId?.let { lk.trackers[it] }, mo.value, mo.amount) else "",
             )
         }
-        return DayData(y, m, d, daySpans, dayMoments, TimeZone.getDefault(), lk.notes)
+        val health = Store.dayHealth(ctx, dayStart, 1, now).firstOrNull()
+        return DayData(y, m, d, daySpans, dayMoments, TimeZone.getDefault(), lk.notes, health?.sleep, health?.exerciseMs)
     }
 
     fun parseKey(key: String): Triple<Int, Int, Int>? {

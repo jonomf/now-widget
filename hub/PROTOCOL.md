@@ -11,8 +11,8 @@ Everything in the log is a **record**, a JSON object. Each has:
 
 | field | meaning |
 |---|---|
-| `k` | kind: `act`, `link`, `mood`, `tag`, `entry`, `moment` |
-| `id` | global id, never reused: `<device>:<letter>:<local id or uuid>` (letters `a l m t e n`) |
+| `k` | kind: `act`, `link`, `mood`, `tag`, `tracker`, `entry`, `moment` |
+| `id` | global id, never reused: `<device>:<letter>:<local id or uuid>` (letters `a l m t k e n`) |
 | `v` | version: milliseconds when this version was made; a newer `v` wins |
 | `dev` | the device that made this version |
 | `del` | `true` for a deletion (then only `k id v dev del` are set) |
@@ -27,10 +27,18 @@ Fields by kind (ids of other records are global ids; the "doing nothing" activit
 - `link`: `title kind emoji pos pinned archived` (`kind`: `person place context other`)
 - `mood`: `name level emoji pos archived` (level 1 best … 5 worst, as in Daylio)
 - `tag`: `name emoji pos archived` (feeling words)
+- `tracker`: `name emoji kind options unit pos archived preset`. `kind` `toggle`/`pick`/`number`/`text`/`time`;
+  `options` a pick's choices, one per line (`\n`); `unit` a number's unit, or a pick's optional amount unit
+  (`min`); `preset` `sleep-bed`, `sleep-woke`, `exercise` or null (the built-in ones, found by this, not by name)
 - `entry`: `act start links ctx title extras`. An entry runs until the next one starts.
   `start` ms; `links` [ids]; `ctx` id or null; `title` free-written words or null; `extras` [act ids]
-- `moment`: `ts kind title text mood entry tags refs src`. `kind` `note`/`feeling`; `mood`, `entry`
-  id or null; `tags` [ids]; `refs` [[kind, id]] (`activity`/`link`); `src` an import's dedupe key or null
+- `moment`: `ts kind title text mood entry tags refs src`. `kind` `note`/`feeling`/`tracker`; `mood`, `entry`
+  id or null; `tags` [ids]; `refs` [[kind, id]] (`activity`/`link`); `src` an import's dedupe key or null.
+  A tracker reading (`kind` `tracker`) also has `tracker` (a tracker id), `value` (a pick's choice, a
+  text's words, `"1"` for a toggle, `""` for a time or a number) and `amount` (a number or null: a
+  number tracker's value, a pick's minutes). A time tracker's time is the moment's `ts`. Notes and
+  feelings never have these three keys. A device that doesn't know trackers can skip `tracker`
+  records and moments of kind `tracker`; it must keep them if it rewrites the sheet (it never does).
 
 ## Merging
 

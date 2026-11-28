@@ -17,6 +17,7 @@ object HubRecords {
     const val TAG = 't'
     const val ENTRY = 'e'
     const val MOMENT = 'n'
+    const val TRACKER = 'k'
 
     fun kindOf(letter: Char): String = when (letter) {
         ACT -> "act"
@@ -25,6 +26,7 @@ object HubRecords {
         TAG -> "tag"
         ENTRY -> "entry"
         MOMENT -> "moment"
+        TRACKER -> "tracker"
         else -> throw IllegalArgumentException("letter $letter")
     }
 
@@ -35,6 +37,7 @@ object HubRecords {
         "tag" -> TAG
         "entry" -> ENTRY
         "moment" -> MOMENT
+        "tracker" -> TRACKER
         else -> null
     }
 
@@ -77,6 +80,13 @@ object HubRecords {
         "k" to "tag", "id" to gid, "name" to t.name, "emoji" to t.emoji, "pos" to t.pos.toLong(), "archived" to t.archived,
     )
 
+    /** A tracker (Settings → Trackers): `options` one per line, as on the phone. */
+    fun tracker(gid: String, t: Tracker): Map<String, Any?> = mapOf(
+        "k" to "tracker", "id" to gid, "name" to t.name, "emoji" to t.emoji, "kind" to t.kind,
+        "options" to Trackers.optionsText(t.options), "unit" to t.unit, "pos" to t.pos.toLong(),
+        "archived" to t.archived, "preset" to t.preset,
+    )
+
     /** An entry: ids of other records are already global ([act] is [IDLE] for doing nothing). */
     fun entry(gid: String, start: Long, act: String, links: Collection<String>, ctx: String?, title: String?, extras: Collection<String>): Map<String, Any?> =
         mapOf(
@@ -85,15 +95,24 @@ object HubRecords {
             "extras" to extras.filter { it != act }.distinct().sorted(),
         )
 
+    /**
+     * A note, feeling or tracker reading. A reading also has `tracker` (its tracker's id), `value`
+     * and `amount` (number or null); other moments leave those three out, so their records (and
+     * hashes) are exactly what they were before trackers.
+     */
     fun moment(
         gid: String, ts: Long, kind: String, title: String, text: String, mood: String?, entry: String?,
         tags: Collection<String>, refs: Collection<Pair<String, String>>, src: String?,
-    ): Map<String, Any?> = mapOf(
-        "k" to "moment", "id" to gid, "ts" to ts, "kind" to kind, "title" to title, "text" to text,
-        "mood" to mood, "entry" to entry, "tags" to tags.distinct().sorted(),
-        "refs" to refs.distinct().sortedWith(compareBy({ it.first }, { it.second })).map { listOf(it.first, it.second) },
-        "src" to src,
-    )
+        tracker: String? = null, value: String = "", amount: Double? = null,
+    ): Map<String, Any?> {
+        val base = mapOf(
+            "k" to "moment", "id" to gid, "ts" to ts, "kind" to kind, "title" to title, "text" to text,
+            "mood" to mood, "entry" to entry, "tags" to tags.distinct().sorted(),
+            "refs" to refs.distinct().sortedWith(compareBy({ it.first }, { it.second })).map { listOf(it.first, it.second) },
+            "src" to src,
+        )
+        return if (tracker == null) base else base + mapOf("tracker" to tracker, "value" to value, "amount" to amount)
+    }
 
     fun tombstone(gid: String, kind: String): Map<String, Any?> = mapOf("k" to kind, "id" to gid, "del" to true)
 
@@ -109,6 +128,13 @@ object HubRecords {
     }
 
     fun bool(r: Map<String, Any?>, key: String): Boolean = r[key] == true
+
+    fun double(r: Map<String, Any?>, key: String): Double? = when (val v = r[key]) {
+        is Double -> v.takeIf { !it.isNaN() && !it.isInfinite() }
+        is Long -> v.toDouble()
+        is Int -> v.toDouble()
+        else -> null
+    }
 
     fun ids(r: Map<String, Any?>, key: String): List<String> =
         (r[key] as? List<*>)?.mapNotNull { it as? String }?.filter { it.isNotEmpty() }?.distinct() ?: emptyList()

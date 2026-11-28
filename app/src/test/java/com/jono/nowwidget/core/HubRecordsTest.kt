@@ -73,4 +73,55 @@ class HubRecordsTest {
         val e = HubRecords.entry("ph-1:e:1", 0L, HubRecords.IDLE, emptyList(), null, null, emptyList())
         assertEquals("idle", e["act"])
     }
+
+    @Test
+    fun aNoteOrFeelingRecordIsWhatItWasBeforeTrackers() {
+        val rec = HubRecords.moment("ph-1:n:7", 5L, "note", "", "hi", null, null, emptyList(), emptyList(), null)
+        assertFalse(rec.containsKey("tracker"))
+        assertFalse(rec.containsKey("value"))
+        assertFalse(rec.containsKey("amount"))
+        // The exact text a build before trackers sent, so no moment is sent again after the update.
+        assertEquals(
+            "{\"entry\":null,\"id\":\"ph-1:n:7\",\"k\":\"moment\",\"kind\":\"note\",\"mood\":null,\"refs\":[],\"src\":null,\"tags\":[],\"text\":\"hi\",\"title\":\"\",\"ts\":5}",
+            HubJson.write(rec),
+        )
+    }
+
+    @Test
+    fun aReadingCarriesItsTrackerValueAndAmountAndReadsBack() {
+        val rec = HubRecords.moment("ph-1:n:8", 9L, "tracker", "", "", null, "ph-1:e:3", emptyList(), emptyList(), null,
+            tracker = "ph-1:k:3", value = "🚶 Walk", amount = 30.0)
+        @Suppress("UNCHECKED_CAST")
+        val back = Json.parse(HubJson.write(rec)) as Map<String, Any?>
+        assertEquals("ph-1:k:3", HubRecords.str(back, "tracker"))
+        assertEquals("🚶 Walk", HubRecords.str(back, "value"))
+        assertEquals(30.0, HubRecords.double(back, "amount")!!, 0.0)
+        assertEquals("same hash after the round trip", HubRecords.hash(rec), HubRecords.hash(back))
+        val half = HubRecords.moment("ph-1:n:9", 9L, "tracker", "", "", null, null, emptyList(), emptyList(), null,
+            tracker = "ph-1:k:4", value = "", amount = 2.5)
+        @Suppress("UNCHECKED_CAST")
+        val back2 = Json.parse(HubJson.write(half)) as Map<String, Any?>
+        assertEquals(2.5, HubRecords.double(back2, "amount")!!, 0.0)
+        val none = HubRecords.moment("ph-1:n:10", 9L, "tracker", "", "", null, null, emptyList(), emptyList(), null,
+            tracker = "ph-1:k:2")
+        @Suppress("UNCHECKED_CAST")
+        val back3 = Json.parse(HubJson.write(none)) as Map<String, Any?>
+        assertNull(HubRecords.double(back3, "amount"))
+        assertTrue(back3.containsKey("amount"))
+    }
+
+    @Test
+    fun trackerRecordsHaveTheirOwnLetterAndKind() {
+        assertEquals("tracker", HubRecords.kindOf(HubRecords.TRACKER))
+        assertEquals(HubRecords.TRACKER, HubRecords.letterOf("tracker"))
+        val letters = listOf(HubRecords.ACT, HubRecords.LINK, HubRecords.MOOD, HubRecords.TAG, HubRecords.ENTRY, HubRecords.MOMENT, HubRecords.TRACKER)
+        assertEquals("every letter is different", letters.size, letters.toSet().size)
+        val t = Tracker(3, "Exercise", "🏃", TrackerKind.PICK, listOf("🚶 Walk", "Other"), "min", 2, false, TrackerPreset.EXERCISE)
+        val r = HubRecords.tracker("ph-1:k:3", t)
+        assertEquals("tracker", r["k"])
+        assertEquals("🚶 Walk\nOther", r["options"])
+        assertEquals("exercise", r["preset"])
+        assertEquals(HubRecords.hash(r), HubRecords.hash(HubRecords.tracker("ph-1:k:3", t.copy())))
+        assertNotEquals(HubRecords.hash(r), HubRecords.hash(HubRecords.tracker("ph-1:k:3", t.copy(archived = true))))
+    }
 }

@@ -1,29 +1,31 @@
 package com.jono.nowwidget.core
 
 /**
- * The expand panel's sections: Doing, At, With, Feeling. No Android in here.
+ * The expand panel's sections: Doing, At, With, Feeling, Track. No Android in here.
  */
 object PanelSections {
-    enum class Section { DOING, AT, WITH, FEELING }
+    enum class Section { DOING, AT, WITH, FEELING, TRACK }
 
     /**
      * Which sections show. While the check-in flow runs, the panel is the flow (no sections). With
-     * something on: all four. When idle: Doing (to start something) and Feeling (a loose check-in);
-     * At and With belong to an activity, so they're hidden.
+     * something on: all of them. When idle: Doing (to start something), Feeling (a loose check-in) and
+     * Track (a reading needs nothing running); At and With belong to an activity, so they're hidden.
+     * Track only shows when there are trackers ([tracking]).
      */
-    fun visible(idle: Boolean, flowRunning: Boolean): List<Section> = when {
+    fun visible(idle: Boolean, flowRunning: Boolean, tracking: Boolean = true): List<Section> = when {
         flowRunning -> emptyList()
-        idle -> listOf(Section.DOING, Section.FEELING)
+        idle -> listOf(Section.DOING, Section.FEELING, Section.TRACK)
         else -> Section.values().toList()
-    }
+    }.filter { it != Section.TRACK || tracking }
 
     /**
      * The check-in the Feeling section shows and adds tags to: the latest moment (by time, then id)
      * on the current entry [entryId]; when idle (null), the latest loose one since [idleSince]
-     * (a check-in from before the gap isn't this one). Notes count; imported ones don't.
+     * (a check-in from before the gap isn't this one). Notes count; imported ones and tracker
+     * readings don't (a tag tapped there must never turn a reading into a feeling).
      */
     fun latestCheckIn(moments: List<Moment>, entryId: Long?, idleSince: Long?, imported: Set<Long> = emptySet()): Moment? =
-        moments.filter { it.id !in imported }
+        moments.filter { it.id !in imported && it.kind != MomentKind.TRACKER }
             .filter { m -> if (entryId != null) m.entryId == entryId else m.entryId == null && (idleSince == null || m.ts >= idleSince) }
             .maxWithOrNull(compareBy<Moment>({ it.ts }, { it.id }))
 

@@ -258,6 +258,7 @@ object HubSync {
         gid, h.m.ts, h.m.kind, h.m.title, h.m.text, h.m.moodId?.let { ids.gid(HubRecords.MOOD, it) },
         h.m.entryId?.let { ids.gid(HubRecords.ENTRY, it) }, h.m.tags.map { ids.gid(HubRecords.TAG, it) },
         h.refs.map { (k, id) -> k to ids.gid(if (k == "activity") HubRecords.ACT else HubRecords.LINK, id) }, h.src,
+        tracker = h.m.trackerId?.let { ids.gid(HubRecords.TRACKER, it) }, value = h.m.value, amount = h.m.amount,
     )
 
     private fun run(ctx: Context) {
@@ -285,9 +286,12 @@ object HubSync {
         moods.forEach { m -> ids.gid(HubRecords.MOOD, m.id).let { consider(HubRecords.MOOD, m.id, "", it, HubRecords.mood(it, m)) } }
         val tags = Store.allTags(ctx)
         tags.forEach { t -> ids.gid(HubRecords.TAG, t.id).let { consider(HubRecords.TAG, t.id, "", it, HubRecords.tag(it, t)) } }
+        val trackers = Store.allTrackers(ctx)
+        trackers.forEach { t -> ids.gid(HubRecords.TRACKER, t.id).let { consider(HubRecords.TRACKER, t.id, "", it, HubRecords.tracker(it, t)) } }
         val present = mapOf(
             HubRecords.ACT to acts.map { it.id }.toSet(), HubRecords.LINK to links.map { it.id }.toSet(),
             HubRecords.MOOD to moods.map { it.id }.toSet(), HubRecords.TAG to tags.map { it.id }.toSet(),
+            HubRecords.TRACKER to trackers.map { it.id }.toSet(),
         )
         ids.rows.values.filter { it.letter in present.keys && it.localId != 0L && it.localId !in present.getValue(it.letter) }.forEach { tombstone(it) }
 
@@ -374,7 +378,7 @@ object HubSync {
             val have = newest[id]
             if (have == null || HubRecords.wins(HubRecords.long(r, "v") ?: 0L, HubRecords.str(r, "dev") ?: "", HubRecords.long(have, "v") ?: 0L, HubRecords.str(have, "dev") ?: "")) newest[id] = r
         }
-        val order = listOf("act", "link", "mood", "tag", "entry", "moment")
+        val order = listOf("act", "link", "mood", "tag", "tracker", "entry", "moment")
         var applied = 0
         var skipped = 0
         for (r in newest.values.sortedBy { order.indexOf(HubRecords.str(it, "k")).let { i -> if (i < 0) 99 else i } }) {
@@ -388,8 +392,8 @@ object HubSync {
                 when (letter) {
                     HubRecords.ENTRY -> applyEntry(ctx, ids, gid, v, r)
                     HubRecords.MOMENT -> applyMoment(ctx, ids, gid, v, r)
-                    // Activities, people and places, moods and feeling words are made on the phone; another
-                    // device's versions of them aren't taken in yet.
+                    // Activities, people and places, moods, feeling words and trackers are made on the phone;
+                    // another device's versions of them aren't taken in yet.
                     else -> false
                 }
             } catch (e: Exception) {
@@ -441,9 +445,14 @@ object HubSync {
         val refs = HubRecords.refs(r).mapNotNull { (k, id) ->
             ids.local(if (k == "activity") HubRecords.ACT else HubRecords.LINK, id)?.let { k to it }
         }
+        // A reading of a tracker this phone doesn't have isn't taken in (it would lose what it was).
+        val trackerGid = HubRecords.str(r, "tracker")
+        val tracker = trackerGid?.let { ids.local(HubRecords.TRACKER, it) ?: return false }
         val id = Store.hubPutMoment(
             ctx, local, ts, HubRecords.str(r, "kind") ?: "note", HubRecords.str(r, "title") ?: "", HubRecords.str(r, "text") ?: "",
             mood, entry, tags, refs, HubRecords.str(r, "src"),
+            trackerId = tracker, value = if (tracker != null) HubRecords.str(r, "value") ?: "" else "",
+            amount = if (tracker != null) HubRecords.double(r, "amount") else null,
         )
         ids.remember(Store.HubRow(gid, HubRecords.MOMENT, id, dayKey(ts), "", v))
         val h = Store.hubMomentById(ctx, id) ?: return false

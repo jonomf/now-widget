@@ -12,6 +12,7 @@ import android.widget.TextView
 import android.widget.Toast
 import com.jono.nowwidget.core.CheckInNav
 import com.jono.nowwidget.core.DiaryDay
+import com.jono.nowwidget.core.MomentKind
 import com.jono.nowwidget.core.FreeWrite
 import com.jono.nowwidget.core.LinkKind
 import com.jono.nowwidget.core.Moment
@@ -168,7 +169,8 @@ class NoteActivity : Activity() {
 
     private fun reload() {
         val day = DiaryDay.start(System.currentTimeMillis())
-        moments = CheckInNav.order(Store.moments(this, day, DiaryDay.add(day, 1)))
+        // Tracker readings aren't check-ins: they're edited in the timeline.
+        moments = CheckInNav.order(Store.moments(this, day, DiaryDay.add(day, 1)).filter { it.kind != MomentKind.TRACKER })
     }
 
     private fun position(): Int = loaded?.let { l -> moments.indexOfFirst { it.id == l.id }.takeIf { it >= 0 } } ?: moments.size
@@ -183,7 +185,7 @@ class NoteActivity : Activity() {
         val text = if (cur == null) "" else {
             val moods = Store.allMoods(this).associateBy { it.id }
             val tags = Store.allTags(this).associateBy { it.id }
-            Store.momentsOf(this, cur.id).takeLast(3).joinToString("\n") { m ->
+            Store.momentsOf(this, cur.id).filter { it.kind != MomentKind.TRACKER }.takeLast(3).joinToString("\n") { m ->
                 listOf(
                     Fmt.time(this, m.ts),
                     moodFace(m.moodId?.let { moods[it] }),

@@ -22,6 +22,7 @@ import com.jono.nowwidget.core.CalRef
 import com.jono.nowwidget.core.CalRow
 import com.jono.nowwidget.core.CalendarMatch
 import com.jono.nowwidget.core.CalendarSetup
+import com.jono.nowwidget.core.CalendarSuggest
 import com.jono.nowwidget.core.KeywordRule
 import com.jono.nowwidget.core.ResolvedSetup
 
@@ -74,6 +75,11 @@ class CalendarSection(private val a: Activity) {
 
         logButton.setOnClickListener { pickLog() }
         setup.addView(logButton)
+        setup.addView(Button(a).apply {
+            text = "Suggest by calendar names"
+            setOnClickListener { suggest() }
+        })
+        setup.addView(a.note("Fills in what isn't set yet: a calendar named Log as the log calendar, and each group's area by name (Work → Work, People → Friends & Fam, Play → Entertainment, Body → Exercise, Life → Errands). It never changes a choice you made, and doesn't turn writing on."))
         perArea.text = "One log calendar per area"
         perArea.textSize = 16f
         perArea.setPadding(0, a.dp(10), 0, a.dp(10))
@@ -437,6 +443,39 @@ class CalendarSection(private val a: Activity) {
         pickCalendar("Log calendar for " + name(area), { it.writable }, "The main log calendar") { c ->
             if (c == null) set(null) else confirmLog(c) { set(c.ref()) }
         }
+    }
+
+    /** "Suggest": what [CalendarSuggest] would fill in, shown first; nothing changes until "Use these". */
+    private fun suggest() {
+        val all = cals
+        if (all == null) {
+            Toast.makeText(a, "Still reading your calendars", Toast.LENGTH_SHORT).show()
+            reload()
+            return
+        }
+        val log = Prefs.calLog(a)
+        val chosen = Store.groupAreas(a).keys
+        val sug = CalendarSuggest.suggest(all, log != null, CalendarMatch.resolve(log, all), groups(), chosen)
+        if (sug.empty) {
+            Toast.makeText(a, "Nothing to suggest: everything is set, or no calendar names match", Toast.LENGTH_LONG).show()
+            return
+        }
+        val lines = ArrayList<String>()
+        sug.log?.let { lines.add("Log calendar: " + it.label + " (" + it.account + ")") }
+        sug.areas.forEach { (g, c) -> lines.add("$g → " + c.label) }
+        if (sug.log != null) lines.add("\nLog events hold your notes and moods: anyone you share ${sug.log.label} with can read them.")
+        AlertDialog.Builder(a)
+            .setTitle("Use these?")
+            .setMessage(lines.joinToString("\n"))
+            .setNegativeButton("Cancel", null)
+            .setPositiveButton("Use these") { _, _ ->
+                // Checked again: a choice made meanwhile is never overwritten.
+                if (sug.log != null && Prefs.calLog(a) == null) Prefs.setCalLog(a, sug.log.ref())
+                val now = Store.groupAreas(a).keys
+                sug.areas.forEach { (g, c) -> if (g !in now) Store.setGroupArea(a, g, c.ref()) }
+                settingsChanged()
+            }
+            .show()
     }
 
     /** Log calendar, areas or layout changed: every day already written is redone (old calendars are left alone). */

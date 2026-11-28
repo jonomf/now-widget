@@ -2,6 +2,7 @@ package com.jono.nowwidget
 
 import android.app.Activity
 import android.app.AlertDialog
+import android.app.TimePickerDialog
 import android.os.Bundle
 import android.text.InputType
 import android.view.Gravity
@@ -27,6 +28,11 @@ import com.jono.nowwidget.core.ObsidianDay
 import com.jono.nowwidget.core.Recap
 import com.jono.nowwidget.core.RecapRow
 import com.jono.nowwidget.core.Together
+import com.jono.nowwidget.core.Sleep
+import com.jono.nowwidget.core.SleepLine
+import com.jono.nowwidget.core.Tracker
+import com.jono.nowwidget.core.TrackerPreset
+import java.util.Calendar
 import java.util.TimeZone
 import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
@@ -81,6 +87,10 @@ class RecapActivity : Activity() {
         val people: List<Link>,
         val ranks: Map<Long, Double>,
         val moods: List<Mood>,
+        /** The night that ended this day, if anything says (the Sleep activity, or Bed / Woke readings). */
+        val sleep: SleepLine?,
+        val bed: Tracker?,
+        val woke: Tracker?,
     )
 
     /** What one open row needs: activities ranked for its time, and the defaults from before it. */
@@ -213,6 +223,7 @@ class RecapActivity : Activity() {
         val now = System.currentTimeMillis()
         val links = Store.allLinks(this)
         val ranks = Store.linkRanks(this, now)
+        val trackers = Store.allTrackers(this)
         return Data(
             recap = RecapNotice.recap(this, d, now),
             acts = Store.allActs(this).associateBy { it.id },
@@ -221,6 +232,9 @@ class RecapActivity : Activity() {
             people = CheckIn.flowLinks(links, LinkKind.PERSON),
             ranks = ranks,
             moods = Store.allMoods(this).filter { !it.archived }.sortedWith(compareBy({ it.level }, { it.pos })),
+            sleep = Store.dayHealth(this, d, 1, now).firstOrNull()?.sleep,
+            bed = trackers.firstOrNull { it.preset == TrackerPreset.BED && !it.archived },
+            woke = trackers.firstOrNull { it.preset == TrackerPreset.WOKE && !it.archived },
         )
     }
 
@@ -289,6 +303,86 @@ class RecapActivity : Activity() {
             }
         }
         if (r.moodMissing && (r.logged || day == base)) moodRow(d)
+        if (d.sleep == null && d.bed != null && d.woke != null) sleepRow(d)
+        else if (d.sleep != null) list.addView(note(Sleep.text(d.sleep, tz)))
+    }
+
+    // --- Sleep: bed __ woke __ ---
+
+    private var sleepBed: Long? = null
+    private var sleepWoke: Long? = null
+    private var sleepDay = -1L
+
+    /** The night before [day]: bed at a clock time (the evening before, or after midnight), woke that morning. */
+    private fun nightTime(h: Int, m: Int, woke: Boolean): Long {
+        val c = Calendar.getInstance(tz)
+        c.timeInMillis = day
+        c.set(Calendar.HOUR_OF_DAY, h)
+        c.set(Calendar.MINUTE, m)
+        c.set(Calendar.SECOND, 0)
+        c.set(Calendar.MILLISECOND, 0)
+        // Bed in the evening is the calendar day before the diary day's morning.
+        if (!woke && h >= 12) c.add(Calendar.DAY_OF_MONTH, -1)
+        return c.timeInMillis
+    }
+
+    /** One line when the day has no sleep yet: "Sleep: bed [11p] woke [7a] Save". */
+    private fun sleepRow(d: Data) {
+        val bedT = d.bed ?: return
+        val wokeT = d.woke ?: return
+        if (sleepDay != day) {
+            sleepDay = day
+            sleepBed = nightTime(23, 0, woke = false)
+            sleepWoke = nightTime(7, 0, woke = true)
+        }
+        val row = WrapLayout(this)
+        row.addView(TextView(this).apply {
+            text = "Sleep: bed"
+            textSize = 15f
+        })
+        row.addView(chip(sleepBed?.let { t(it) } ?: "__", false) {
+            pickClock(sleepBed ?: nightTime(23, 0, false)) { h, m ->
+                sleepBed = nightTime(h, m, woke = false)
+                draw()
+            }
+        })
+        row.addView(TextView(this).apply {
+            text = "woke"
+            textSize = 15f
+        })
+        row.addView(chip(sleepWoke?.let { t(it) } ?: "__", false) {
+            pickClock(sleepWoke ?: nightTime(7, 0, true)) { h, m ->
+                sleepWoke = nightTime(h, m, woke = true)
+                draw()
+            }
+        })
+        row.addView(chip("Save", true) {
+            val bed = sleepBed
+            val woke = sleepWoke
+            val now = System.currentTimeMillis()
+            if (bed == null || woke == null || woke <= bed || woke > now) {
+                Toast.makeText(this, if (woke != null && woke > now) "That's later than now" else "Bed has to be before woke", Toast.LENGTH_SHORT).show()
+                return@chip
+            }
+            val forDay = day
+            save {
+                Store.inTx(this) {
+                    // Only if the day still has no sleep (the widget may have added it meanwhile).
+                    if (Store.dayHealth(this, forDay, 1).firstOrNull()?.sleep != null) throw Stale()
+                    val a = Store.addReading(this, bedT, bed, "", null)
+                    val b = Store.addReading(this, wokeT, woke, "", null)
+                    UndoStep("Saved sleep " + range(bed, woke), listOf(UndoOp.RemoveMoment(a), UndoOp.RemoveMoment(b)))
+                }
+            }
+        })
+        list.addView(row)
+    }
+
+    private fun pickClock(at: Long, onPicked: (Int, Int) -> Unit) {
+        val c = Calendar.getInstance(tz)
+        c.timeInMillis = at
+        TimePickerDialog(this, { _, h, m -> onPicked(h, m) }, c.get(Calendar.HOUR_OF_DAY), c.get(Calendar.MINUTE),
+            android.text.format.DateFormat.is24HourFormat(this)).show()
     }
 
     private fun entryName(e: Entry, d: Data): String {

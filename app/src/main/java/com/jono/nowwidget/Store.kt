@@ -47,6 +47,14 @@ import com.jono.nowwidget.core.Span
 import com.jono.nowwidget.core.TagTarget
 import com.jono.nowwidget.core.Together
 import com.jono.nowwidget.core.TogglRecord
+import com.jono.nowwidget.core.Exercise
+import com.jono.nowwidget.core.Reading
+import com.jono.nowwidget.core.Sleep
+import com.jono.nowwidget.core.SleepLine
+import com.jono.nowwidget.core.Tracker
+import com.jono.nowwidget.core.TrackerKind
+import com.jono.nowwidget.core.TrackerPreset
+import com.jono.nowwidget.core.Trackers
 import com.jono.nowwidget.core.TogglRecordCodec
 import com.jono.nowwidget.core.VaultNote
 import com.jono.nowwidget.core.VaultNotes
@@ -105,6 +113,7 @@ private class Helper(ctx: Context) : SQLiteOpenHelper(ctx, "now.db", null, Schem
         if (oldVersion < 4) Schema.upgradeFrom3().forEach { db.execSQL(it) }
         if (oldVersion < 5) Schema.upgradeFrom4().forEach { db.execSQL(it) }
         if (oldVersion < 6) Schema.upgradeFrom5().forEach { db.execSQL(it) }
+        if (oldVersion < 7) Schema.upgradeFrom6().forEach { db.execSQL(it) }
     }
 }
 
@@ -1153,7 +1162,7 @@ object Store {
     fun hasMoments(ctx: Context, entryId: Long): Boolean =
         db(ctx).rawQuery("SELECT 1 FROM moment WHERE entry_id = ? LIMIT 1", args(entryId)).use { it.moveToFirst() }
 
-    private const val MOMENT_COLS = "id, ts, kind, title, text, mood_id, entry_id"
+    private const val MOMENT_COLS = "id, ts, kind, title, text, mood_id, entry_id, tracker_id, value, amount"
 
     private fun readMoments(ctx: Context, where: String, a: Array<String>): List<Moment> {
         val rows = ArrayList<Moment>()
@@ -1163,6 +1172,7 @@ object Store {
                     Moment(
                         c.getLong(0), c.getLong(1), c.getString(2), c.getString(3), c.getString(4),
                         c.longOrNull(5), c.longOrNull(6),
+                        trackerId = c.longOrNull(7), value = c.getString(8) ?: "", amount = if (c.isNull(9)) null else c.getDouble(9),
                     )
                 )
             }
@@ -1224,6 +1234,8 @@ object Store {
     }
 
     fun updateMoment(ctx: Context, m: Moment, ts: Long, text: String, moodId: Long?, tags: Collection<Long>) {
+        // A tracker reading is changed with updateReading; this would make it a note.
+        if (m.kind == MomentKind.TRACKER) return
         tx(ctx) { d ->
             val v = ContentValues().apply {
                 put("ts", ts)
@@ -1253,14 +1265,162 @@ object Store {
 
     fun deleteMoment(ctx: Context, id: Long) {
         tx(ctx) { d ->
-            d.rawQuery("SELECT ts FROM moment WHERE id = ?", args(id)).use { c ->
-                if (c.moveToFirst()) dirtyDay(ctx, c.getLong(0))
+            d.rawQuery("SELECT ts, kind FROM moment WHERE id = ?", args(id)).use { c ->
+                if (c.moveToFirst()) {
+                    if (c.getString(1) == MomentKind.TRACKER) dirtyReading(ctx, c.getLong(0)) else dirtyDay(ctx, c.getLong(0))
+                }
             }
             d.delete("moment_tag", "moment_id=?", args(id))
             d.delete("moment_ref", "moment_id=?", args(id))
             d.delete("moment", "id=?", args(id))
         }
     }
+
+    // --- Trackers (the rules are in core/Trackers.kt) ---
+
+    /** Every tracker, removed ones too (old readings still need their names), in his order. */
+    fun allTrackers(ctx: Context): List<Tracker> {
+        val out = ArrayList<Tracker>()
+        db(ctx).rawQuery("SELECT id, name, emoji, kind, options, unit, pos, archived, preset FROM tracker ORDER BY pos, id", null).use { c ->
+            while (c.moveToNext()) {
+                out.add(Tracker(
+                    c.getLong(0), c.getString(1), c.getString(2), c.getString(3), Trackers.parseOptions(c.getString(4)),
+                    c.getString(5), c.getInt(6), c.getInt(7) != 0, if (c.isNull(8)) null else c.getString(8),
+                ))
+            }
+        }
+        return out
+    }
+
+    /** Adds or edits a tracker. An edit can change readings already written out, so those days are redone. */
+    fun saveTracker(ctx: Context, id: Long?, name: String, emoji: String, kind: String, options: List<String>, unit: String): Long {
+        val v = ContentValues().apply {
+            put("name", name.trim())
+            put("emoji", emoji.trim())
+            put("kind", if (kind in TrackerKind.ALL) kind else TrackerKind.TOGGLE)
+            put("options", Trackers.optionsText(options))
+            put("unit", unit.trim())
+        }
+        return if (id == null) {
+            v.put("pos", nextPos(ctx, "tracker"))
+            db(ctx).insertOrThrow("tracker", null, v)
+        } else {
+            db(ctx).update("tracker", v, "id=?", args(id))
+            markWrittenDirty(ctx)
+            id
+        }
+    }
+
+    /** The entry running at [ts], if something (not idle) was on then. */
+    private fun entryAt(ctx: Context, ts: Long): Long? =
+        db(ctx).rawQuery("SELECT id, activity_id FROM entry WHERE start_ms <= ? ORDER BY start_ms DESC, id DESC LIMIT 1", args(ts)).use { c ->
+            if (c.moveToFirst() && c.getLong(1) != IDLE) c.getLong(0) else null
+        }
+
+    /**
+     * Logs a reading of [t] at [ts]: a tracker moment on whatever was running then (or loose).
+     * Value and amount are kept only where the tracker's kind has them. Returns the moment's id.
+     */
+    fun addReading(ctx: Context, t: Tracker, ts: Long, value: String, amount: Double?): Long = tx(ctx) { d ->
+        val v = ContentValues().apply {
+            put("ts", ts)
+            put("kind", MomentKind.TRACKER)
+            put("title", "")
+            put("text", "")
+            putNull("mood_id")
+            val e = entryAt(ctx, ts)
+            if (e != null) put("entry_id", e) else putNull("entry_id")
+            put("tracker_id", t.id)
+            put("value", Trackers.valueFor(t, value))
+            val a = Trackers.amountFor(t, amount)
+            if (a != null) put("amount", a) else putNull("amount")
+        }
+        val id = d.insertOrThrow("moment", null, v)
+        dirtyReading(ctx, ts)
+        id
+    }
+
+    /**
+     * A reading's day, and the next one: a Bed reading in the evening is part of the night that ends
+     * the next diary day (its sleep line and totals).
+     */
+    private fun dirtyReading(ctx: Context, ts: Long) {
+        markDay(db(ctx), DiaryDay.add(DiaryDay.start(ts), 1))
+        dirtyDay(ctx, ts)
+    }
+
+    /** Changes a reading's time, value or amount; it moves to whatever was running at its new time. */
+    fun updateReading(ctx: Context, m: Moment, t: Tracker?, ts: Long, value: String, amount: Double?) {
+        if (m.kind != MomentKind.TRACKER) return
+        tx(ctx) { d ->
+            val v = ContentValues().apply {
+                put("ts", ts)
+                if (ts != m.ts) {
+                    val e = entryAt(ctx, ts)
+                    if (e != null) put("entry_id", e) else putNull("entry_id")
+                }
+                put("value", if (t != null) Trackers.valueFor(t, value) else value.trim())
+                val a = if (t != null) Trackers.amountFor(t, amount) else amount
+                if (a != null) put("amount", a) else putNull("amount")
+            }
+            d.update("moment", v, "id=?", args(m.id))
+            dirtyReading(ctx, m.ts)
+            dirtyReading(ctx, ts)
+        }
+    }
+
+    /** Readings in [from, to), oldest first. */
+    fun readings(ctx: Context, from: Long, to: Long): List<Reading> {
+        val out = ArrayList<Reading>()
+        db(ctx).rawQuery(
+            "SELECT id, ts, tracker_id, value, amount, entry_id FROM moment WHERE kind = ? AND tracker_id IS NOT NULL AND ts >= ? AND ts < ? ORDER BY ts, id",
+            args(MomentKind.TRACKER, from, to),
+        ).use { c ->
+            while (c.moveToNext()) out.add(Reading(c.getLong(0), c.getLong(1), c.getLong(2), c.getString(3) ?: "", if (c.isNull(4)) null else c.getDouble(4), c.longOrNull(5)))
+        }
+        return out
+    }
+
+    /** Sleep and exercise of one diary day, worked out from entries and readings (nothing stored twice). */
+    class DayHealth(val sleep: SleepLine?, val exerciseMs: Long, val exercised: Boolean)
+
+    /**
+     * [DayHealth] for each diary day from [firstDay] for [days] days, read in one go. The night is
+     * the Sleep activity's run (or the Bed / Woke readings; see [Sleep]); exercise is the Move
+     * activity plus Exercise readings (see [Exercise]). Activities are found by name.
+     */
+    fun dayHealth(ctx: Context, firstDay: Long, days: Int, now: Long = System.currentTimeMillis()): List<DayHealth> {
+        if (days <= 0) return emptyList()
+        val acts = allActs(ctx)
+        val sleepActs = acts.filter { it.name.trim().equals(SLEEP_NAME, ignoreCase = true) }.map { it.id }.toSet()
+        val moveActs = acts.filter { it.name.trim().equals(MOVE_NAME, ignoreCase = true) }.map { it.id }.toSet()
+        val trackers = allTrackers(ctx).associateBy { it.id }
+        val lastEnd = DiaryDay.add(firstDay, days)
+        val from = firstDay - Sleep.LOOK_BACK_MS
+        val to = minOf(lastEnd + Sleep.WAKE_TO_MS, now + 1)
+        val spans = if (to > from) spans(ctx, from, to) else emptyList()
+        val running = current(ctx)?.id
+        val sleepRuns = Sleep.runs(spans.filter { it.entry.activityId in sleepActs && it.entry.id != running }.map { it.from to it.to })
+        val moves = spans.filter { s -> Together.acts(s.entry).any { it in moveActs } }.map { it.from to it.to }
+        val rs = readings(ctx, from, maxOf(from, to))
+        fun times(preset: String) = rs.filter { trackers[it.trackerId]?.preset == preset }.map { it.ts }
+        val beds = times(TrackerPreset.BED)
+        val wokes = times(TrackerPreset.WOKE)
+        val exercise = rs.filter { trackers[it.trackerId]?.preset == TrackerPreset.EXERCISE }
+        val out = ArrayList<DayHealth>()
+        var day = firstDay
+        repeat(days) {
+            val end = DiaryDay.add(day, 1)
+            val dayMoves = moves.mapNotNull { (a, b) -> (maxOf(a, day) to minOf(b, end)).takeIf { it.second > it.first } }
+            val dayReadings = exercise.filter { it.ts >= day && it.ts < end }.map { it.ts to it.amount }
+            out.add(DayHealth(Sleep.forDay(day, sleepRuns, beds, wokes), Exercise.ms(dayMoves, dayReadings), Exercise.did(dayMoves, dayReadings)))
+            day = end
+        }
+        return out
+    }
+
+    private const val SLEEP_NAME = "Sleep"
+    private const val MOVE_NAME = "Move"
 
     // --- Daylio ---
 
@@ -2023,6 +2183,7 @@ object Store {
     fun hubPutMoment(
         ctx: Context, id: Long?, ts: Long, kind: String, title: String, text: String, moodId: Long?, entryId: Long?,
         tags: Collection<Long>, refs: Collection<Pair<String, Long>>, src: String?,
+        trackerId: Long? = null, value: String = "", amount: Double? = null,
     ): Long = tx(ctx) { d ->
         var row = id?.let { i -> d.rawQuery("SELECT ts FROM moment WHERE id = ?", args(i)).use { c -> if (c.moveToFirst()) i to c.getLong(0) else null } }
         if (row == null && src != null) {
@@ -2036,6 +2197,9 @@ object Store {
             if (moodId != null) put("mood_id", moodId) else putNull("mood_id")
             if (entryId != null) put("entry_id", entryId) else putNull("entry_id")
             if (src != null) put("source_key", src) else putNull("source_key")
+            if (trackerId != null) put("tracker_id", trackerId) else putNull("tracker_id")
+            put("value", value)
+            if (amount != null) put("amount", amount) else putNull("amount")
         }
         val mid = if (row != null) {
             d.update("moment", v, "id=?", args(row.first))
@@ -2048,7 +2212,7 @@ object Store {
         writeTags(d, mid, tags)
         d.delete("moment_ref", "moment_id=?", args(mid))
         refs.distinct().forEach { (k, r) -> d.execSQL(StoreSql.INSERT_MOMENT_REF, arrayOf<Any>(mid, k, r)) }
-        dirtyDay(ctx, ts)
+        if (trackerId != null) dirtyReading(ctx, ts) else dirtyDay(ctx, ts)
         mid
     }
 

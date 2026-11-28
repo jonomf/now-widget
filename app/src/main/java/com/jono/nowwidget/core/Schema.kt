@@ -16,9 +16,12 @@ package com.jono.nowwidget.core
  * changes nothing that exists.
  * Version 6 is one new table, `entry_activity`: an entry's extra activities ("Eat + Family"); the
  * primary stays entry.activity_id.
+ * Version 7 is trackers: a `tracker` table (seeded with the Bed, Woke and Exercise presets) and
+ * three new nullable-or-defaulted columns on `moment` for a reading (`tracker_id`, `value`,
+ * `amount`). Existing moments keep NULL / '' / NULL, which means "not a reading".
  */
 object Schema {
-    const val VERSION = 6
+    const val VERSION = 7
 
     /**
      * The version 1 tables as version 2 has them: build 6's DDL, plus entry.context_id at the end
@@ -106,6 +109,32 @@ object Schema {
     )
     // END NEW_IN_V6
 
+    /**
+     * Version 7: trackers. A reading is a moment of kind 'tracker' with [tracker_id] set; [value] is
+     * its words (a pick's choice, a text, '1' for a toggle, '' for a time: the moment's ts is the
+     * time) and [amount] its number (a number tracker's value, or a pick's optional minutes). `kind`
+     * is toggle|pick|number|text|time; `options` holds a pick's choices, one per line; `preset`
+     * names the built-in ones (sleep-bed, sleep-woke, exercise) so their rules can find them.
+     */
+    // BEGIN NEW_IN_V7
+    val NEW_IN_V7: List<String> = listOf(
+        "CREATE TABLE tracker (id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL, emoji TEXT NOT NULL DEFAULT '', kind TEXT NOT NULL, options TEXT NOT NULL DEFAULT '', unit TEXT NOT NULL DEFAULT '', pos INTEGER NOT NULL DEFAULT 0, archived INTEGER NOT NULL DEFAULT 0, preset TEXT)",
+        "ALTER TABLE moment ADD COLUMN tracker_id INTEGER",
+        "ALTER TABLE moment ADD COLUMN value TEXT NOT NULL DEFAULT ''",
+        "ALTER TABLE moment ADD COLUMN amount REAL",
+        "CREATE INDEX moment_tracker ON moment (tracker_id, ts)",
+    )
+    // END NEW_IN_V7
+
+    /** The presets, on a fresh install and on the upgrade to 7 alike (editable and removable like any). */
+    // BEGIN SEED_TRACKERS
+    val SEED_TRACKERS: List<String> = listOf(
+        "INSERT INTO tracker (name, emoji, kind, options, unit, pos, archived, preset) VALUES ('Bed', '🛏️', 'time', '', '', 0, 0, 'sleep-bed')",
+        "INSERT INTO tracker (name, emoji, kind, options, unit, pos, archived, preset) VALUES ('Woke', '😴', 'time', '', '', 1, 0, 'sleep-woke')",
+        "INSERT INTO tracker (name, emoji, kind, options, unit, pos, archived, preset) VALUES ('Exercise', '🏃', 'pick', '🚶 Walk' || char(10) || '🏃 Run' || char(10) || '🏋️ Gym' || char(10) || '🚴 Bike' || char(10) || '🧘 Yoga' || char(10) || 'Other', 'min', 2, 0, 'exercise')",
+    )
+    // END SEED_TRACKERS
+
     /** Daylio's five default moods. Level 1 is the best. */
     // BEGIN SEED_MOODS
     val SEED_MOODS: List<String> = listOf(
@@ -132,7 +161,7 @@ object Schema {
     // END UPGRADE_1_2
 
     /** Everything a fresh install runs (activities are seeded separately, with colors). */
-    fun create(): List<String> = BASE + NEW_IN_V2 + NEW_IN_V3 + NEW_IN_V4 + NEW_IN_V5 + NEW_IN_V6 + SEED_MOODS
+    fun create(): List<String> = BASE + NEW_IN_V2 + NEW_IN_V3 + NEW_IN_V4 + NEW_IN_V5 + NEW_IN_V6 + NEW_IN_V7 + SEED_MOODS + SEED_TRACKERS
 
     /** Version 1 to 2, in order. The helper runs this, then [upgradeFrom2], inside one transaction. */
     fun upgradeFrom1(): List<String> = NEW_IN_V2 + SEED_MOODS + UPGRADE_1_2
@@ -148,4 +177,7 @@ object Schema {
 
     /** Version 5 to 6. */
     fun upgradeFrom5(): List<String> = NEW_IN_V6
+
+    /** Version 6 to 7. */
+    fun upgradeFrom6(): List<String> = NEW_IN_V7 + SEED_TRACKERS
 }

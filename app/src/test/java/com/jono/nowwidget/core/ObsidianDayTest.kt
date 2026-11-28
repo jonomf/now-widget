@@ -336,4 +336,31 @@ class ObsidianDayTest {
         assertFalse(ObsidianDay.onlyImported(day(listOf(span(1, 5, "Work", "💼", "Work", t(9), t(10))), listOf(imp))))
         assertFalse(ObsidianDay.onlyImported(day(emptyList())))
     }
+
+    @Test
+    fun trackerReadingsAreSubBulletsAndSleepIsInTheTotals() {
+        val spans = listOf(span(1, 5, "Work", "💼", "Work", t(9), t(12)))
+        val moments = listOf(
+            DayMoment(t(7, 10), MomentKind.TRACKER, null, tracker = "😴 Woke"),
+            DayMoment(t(10), MomentKind.TRACKER, 1, tracker = "🚶 Walk · 30 min"),
+        )
+        val d = DayData(2025, 4, 9, spans, moments, utc, sleep = SleepLine(t(7, 10) - (7 * 60 + 30) * 60_000L, t(7, 10), false), exerciseMs = 30 * 60_000L)
+        val text = ObsidianDay.render(d)
+        assertTrue(text, text.contains("\n- 7:10a 😴 Woke\n"))
+        assertTrue(text, text.contains("\n\t- 10a 🚶 Walk · 30 min\n"))
+        assertTrue(text, text.contains("\n- Work 3h\n- Sleep 7h30\n- Exercise 30m\n"))
+        // Only readings: still a day worth writing.
+        assertTrue(ObsidianDay.hasContent(DayData(2025, 4, 9, emptyList(), moments.take(1), utc)))
+        // No sleep known and no exercise: the totals are as before.
+        assertFalse(ObsidianDay.render(day(spans)).contains("Sleep"))
+        assertFalse(ObsidianDay.render(day(spans, moments)).contains("- Sleep"))
+    }
+
+    @Test
+    fun theCalendarDescriptionHasReadingsToo() {
+        val spans = listOf(span(1, 5, "Move", "🏃", "Body", t(9), t(10)))
+        val d = DayData(2025, 4, 9, spans, listOf(DayMoment(t(9, 30), MomentKind.TRACKER, 1, tracker = "🚶 Walk · 30 min")), utc)
+        val ev = CalendarDay.events(d).single()
+        assertTrue(ev.description, ev.description.startsWith("9:30a 🚶 Walk · 30 min\n"))
+    }
 }
