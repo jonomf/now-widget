@@ -30,9 +30,9 @@ class ReadingForm(private val ctx: Context, private val t: Tracker, private val 
         when (t.kind) {
             TrackerKind.PICK -> {
                 pick()
-                if (Trackers.hasAmount(t)) amount(step = 5, hint = "minutes (optional)")
+                if (Trackers.hasAmount(t)) amount(step = 5, hint = t.unit.trim() + " (optional)")
             }
-            TrackerKind.NUMBER -> amount(step = 1, hint = "number")
+            TrackerKind.NUMBER -> amount(step = 1, hint = t.unit.trim().ifEmpty { "number" })
             TrackerKind.TEXT -> text()
         }
     }

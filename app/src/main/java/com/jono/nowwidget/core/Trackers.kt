@@ -113,6 +113,20 @@ object Trackers {
         else -> value.trim()
     }
 
+    /** Whether readings of [t] carry words: a pick's choice or a text. */
+    fun hasValue(t: Tracker): Boolean = t.kind == TrackerKind.PICK || t.kind == TrackerKind.TEXT
+
+    /**
+     * An edited reading's (value, amount): the new ones where the tracker's kind uses them, the old
+     * ones kept where it doesn't (or the tracker is gone), so an edit never wipes what's there.
+     */
+    fun edited(t: Tracker?, oldValue: String, oldAmount: Double?, value: String, amount: Double?): Pair<String, Double?> {
+        if (t == null) return oldValue to oldAmount
+        val v = if (hasValue(t)) value.trim() else oldValue
+        val a = if (hasAmount(t)) amount else oldAmount
+        return v to a
+    }
+
     /** What a reading saves as its amount: only where [hasAmount]. */
     fun amountFor(t: Tracker, amount: Double?): Double? = if (hasAmount(t)) amount else null
 
@@ -138,16 +152,14 @@ object Trackers {
             val parts = listOfNotNull(v.takeIf { it.isNotEmpty() && it != "1" }, amount?.let { number(it) })
             return (listOf("Tracker") + parts).joinToString(" · ")
         }
-        val amountPart = amount?.takeIf { hasAmount(t) }?.let { amountText(it, t.unit) }
-        return when (t.kind) {
-            TrackerKind.PICK -> {
-                val head = if (v.isEmpty()) t.label else if (startsWithSymbol(v)) v else t.label + " · " + v
-                if (amountPart != null) "$head · $amountPart" else head
-            }
-            TrackerKind.NUMBER -> if (amountPart != null) t.label + " · " + amountPart else t.label
+        // A stored amount always shows, even if the tracker has since lost its unit.
+        val amountPart = amount?.let { amountText(it, t.unit) }
+        val head = when (t.kind) {
+            TrackerKind.PICK -> if (v.isEmpty()) t.label else if (startsWithSymbol(v)) v else t.label + " · " + v
             TrackerKind.TEXT -> if (v.isNotEmpty()) t.label + " · " + v else t.label
             else -> t.label
         }
+        return if (amountPart != null) "$head · $amountPart" else head
     }
 
     /** The trackers the panel's Track section shows: not removed, in his order. */
@@ -192,6 +204,8 @@ object Sleep {
     const val WAKE_TO_MS = 12 * 3_600_000L
     /** A Sleep run shorter than this is a nap, not the night. */
     const val MIN_NIGHT_MS = 2 * 3_600_000L
+    /** A Bed reading this long before a Sleep run still counts as that night's bedtime. */
+    const val BED_BEFORE_MS = 3 * 3_600_000L
     /** A Bed reading counts for a Woke reading at most this long after it. */
     const val MAX_NIGHT_MS = 16 * 3_600_000L
 
@@ -220,7 +234,8 @@ object Sleep {
             .maxByOrNull { it.second - it.first }
         if (run != null) {
             val woke = wokes.filter { it > run.first && it <= run.second }.maxOrNull() ?: run.second
-            val bed = beds.filter { it >= run.first && it < woke }.maxOrNull() ?: run.first
+            // A Bed reading during the run, or up to BED_BEFORE_MS before it (Bed, then tapped Sleep later): the latest.
+            val bed = beds.filter { it >= run.first - BED_BEFORE_MS && it < woke }.maxOrNull() ?: run.first
             return SleepLine(bed, woke, fromEntry = true)
         }
         val woke = wokes.filter { it in from until to }.maxOrNull() ?: return null

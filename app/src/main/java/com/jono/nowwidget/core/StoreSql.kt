@@ -156,5 +156,28 @@ object StoreSql {
 
     /** How often each activity was started since a time (ms), idle left out. */
     const val ACT_USES = "SELECT activity_id, COUNT(*) FROM entry WHERE start_ms >= ? AND activity_id <> 0 GROUP BY activity_id"
+    /** Tracker readings in [from, to), oldest first. */
+    const val READINGS_IN = "SELECT id, ts, tracker_id, value, amount, entry_id FROM moment WHERE kind = 'tracker' AND tracker_id IS NOT NULL AND ts >= ? AND ts < ? ORDER BY ts, id"
+
+    /** The entry running at a time, or a NULL row when it was idle (no row at all before the first entry). */
+    const val ENTRY_AT = "SELECT CASE WHEN activity_id = 0 THEN NULL ELSE id END FROM entry WHERE start_ms <= ? ORDER BY start_ms DESC, id DESC LIMIT 1"
+
+    /** A new reading at ts (bound twice: its time, and to find what was running then), tracker, value, amount. */
+    const val INSERT_READING = "INSERT INTO moment (ts, kind, title, text, mood_id, entry_id, tracker_id, value, amount) VALUES (?, 'tracker', '', '', NULL, (SELECT CASE WHEN activity_id = 0 THEN NULL ELSE id END FROM entry WHERE start_ms <= ? ORDER BY start_ms DESC, id DESC LIMIT 1), ?, ?, ?)"
+
+    /** A reading edited at the same time: value, amount, id. It stays on its entry. */
+    const val UPDATE_READING = "UPDATE moment SET value = ?, amount = ? WHERE id = ? AND kind = 'tracker'"
+
+    /** A reading moved to another time: ts (twice), value, amount, id. It goes onto whatever was running then. */
+    const val MOVE_READING = "UPDATE moment SET ts = ?, entry_id = (SELECT CASE WHEN activity_id = 0 THEN NULL ELSE id END FROM entry WHERE start_ms <= ? ORDER BY start_ms DESC, id DESC LIMIT 1), value = ?, amount = ? WHERE id = ? AND kind = 'tracker'"
+
+    /** How many readings a tracker has (its kind is locked once it has any). */
+    const val READING_COUNT = "SELECT COUNT(*) FROM moment WHERE tracker_id = ?"
+
+    /** A moment from the hub that is a reading: tracker, value, amount, id. */
+    const val HUB_SET_READING = "UPDATE moment SET kind = 'tracker', tracker_id = ?, value = ?, amount = ? WHERE id = ?"
+
+    /** A hub record with no tracker for a row that is a reading (an older device's copy): it stays a reading. */
+    const val HUB_KEEP_READING = "UPDATE moment SET kind = 'tracker' WHERE id = ? AND tracker_id IS NOT NULL"
     // END STORE_SQL
 }

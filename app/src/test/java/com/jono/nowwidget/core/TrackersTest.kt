@@ -21,7 +21,8 @@ class TrackersTest {
         assertEquals("🚶 Walk · 30 min", Trackers.label(exercise, "🚶 Walk", 30.0))
         assertEquals("🚶 Walk", Trackers.label(exercise, "🚶 Walk", null))
         assertEquals("🏃 Exercise · Other · 1.5 min", Trackers.label(exercise, "Other", 1.5))
-        assertEquals("Sport · Swim", Trackers.label(swim, "Swim", 20.0))
+        assertEquals("Sport · Swim", Trackers.label(swim, "Swim", null))
+        assertEquals("a stored amount still shows after the unit is gone", "Sport · Swim · 20", Trackers.label(swim, "Swim", 20.0))
         assertEquals("⚖️ Weight · 72.5 kg", Trackers.label(weight, "", 72.5))
         assertEquals("💊 Meds", Trackers.label(meds, "1", null))
         assertEquals("📖 Reading · Dune", Trackers.label(book, "Dune\nPart 1", null).substringBefore(" Part"))
@@ -42,6 +43,15 @@ class TrackersTest {
         assertFalse(Trackers.valid(exercise, "", 30.0))
         assertFalse(Trackers.valid(weight, "", null))
         assertFalse(Trackers.valid(book, "  ", null))
+    }
+
+    @Test
+    fun anEditKeepsWhatTheKindDoesntUse() {
+        assertEquals("🏃 Run" to 20.0, Trackers.edited(exercise, "🚶 Walk", 30.0, "🏃 Run", 20.0))
+        assertEquals("a pick with no unit keeps its old amount", "Swim" to 15.0, Trackers.edited(swim, "Old", 15.0, "Swim", null))
+        assertEquals("a time keeps its value and amount", "x" to 2.0, Trackers.edited(woke, "x", 2.0, "", null))
+        assertEquals("a number keeps its words", "w" to 70.0, Trackers.edited(weight, "w", 72.0, "", 70.0))
+        assertEquals("a removed tracker: nothing changes", "Walk" to 30.0, Trackers.edited(null, "Walk", 30.0, "", null))
     }
 
     @Test
@@ -118,6 +128,17 @@ class TrackersTest {
         assertNull(w.ms)
         // A Bed reading from two nights ago isn't this night's.
         assertNull(Sleep.forDay(day, emptyList(), listOf(woke - 17 * h), listOf(woke))!!.bed)
+    }
+
+    @Test
+    fun bedLoggedThenSleepTappedLater() {
+        val run = (day - 4 * h) to (day + 3 * h)   // tapped Sleep at midnight
+        val bed = run.first - 30 * m                // logged Bed at 11:30p
+        assertEquals(bed, Sleep.forDay(day, listOf(run), listOf(bed), emptyList())!!.bed)
+        // Two Bed readings: the latest counts.
+        assertEquals(bed, Sleep.forDay(day, listOf(run), listOf(bed - 90 * m, bed), emptyList())!!.bed)
+        // One from long before the run isn't this night's.
+        assertEquals(run.first, Sleep.forDay(day, listOf(run), listOf(run.first - 4 * h), emptyList())!!.bed)
     }
 
     @Test

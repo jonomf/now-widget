@@ -88,7 +88,7 @@ private val SEEDS = listOf(
  * onCreate and onUpgrade inside one transaction together with the version bump, so an upgrade
  * that fails part way leaves version 1 exactly as it was, and a finished one never runs again.
  */
-private class Helper(ctx: Context) : SQLiteOpenHelper(ctx, "now.db", null, Schema.VERSION) {
+private class Helper(private val app: Context) : SQLiteOpenHelper(app, "now.db", null, Schema.VERSION) {
     /** WAL: the export's background reads never wait behind a write, and the first vault scan's chunks are cheap. */
     override fun onConfigure(db: SQLiteDatabase) {
         db.enableWriteAheadLogging()
@@ -114,6 +114,12 @@ private class Helper(ctx: Context) : SQLiteOpenHelper(ctx, "now.db", null, Schem
         if (oldVersion < 5) Schema.upgradeFrom4().forEach { db.execSQL(it) }
         if (oldVersion < 6) Schema.upgradeFrom5().forEach { db.execSQL(it) }
         if (oldVersion < 7) Schema.upgradeFrom6().forEach { db.execSQL(it) }
+        // Notes already written gain their Sleep / Exercise lines: Store marks them once (see db()).
+        if (oldVersion in 1..6) app.getSharedPreferences("now", Context.MODE_PRIVATE).edit().putBoolean(REWRITE_FLAG, true).commit()
+    }
+
+    companion object {
+        const val REWRITE_FLAG = "rewrite_written_v7"
     }
 }
 
@@ -171,7 +177,22 @@ object Store {
     @Synchronized
     private fun db(ctx: Context): SQLiteDatabase {
         val h = helper ?: Helper(ctx.applicationContext).also { helper = it }
-        return h.writableDatabase
+        val d = h.writableDatabase
+        val prefs = ctx.applicationContext.getSharedPreferences("now", Context.MODE_PRIVATE)
+        if (prefs.getBoolean(Helper.REWRITE_FLAG, false)) {
+            // Once after the upgrade to 7: every (now) note already written is looked at again (only
+            // changed ones are rewritten). The exports pick the days up on their next run.
+            d.beginTransaction()
+            try {
+                d.execSQL(StoreSql.MARK_WRITTEN_BUMP, arrayOf<Any>(OBSIDIAN, OBSIDIAN))
+                d.execSQL(StoreSql.MARK_WRITTEN_ADD, arrayOf<Any>(OBSIDIAN, OBSIDIAN))
+                d.setTransactionSuccessful()
+            } finally {
+                d.endTransaction()
+            }
+            prefs.edit().putBoolean(Helper.REWRITE_FLAG, false).commit()
+        }
+        return d
     }
 
     private fun args(vararg v: Any): Array<String> = v.map { it.toString() }.toTypedArray()
@@ -245,6 +266,8 @@ object Store {
     fun archive(ctx: Context, table: String, id: Long) {
         val v = ContentValues().apply { put("archived", 1) }
         db(ctx).update(table, v, "id=?", args(id))
+        // The hub carries trackers; a change has to reach it.
+        if (table == "tracker") exportersChanged(ctx)
     }
 
     fun setOrder(ctx: Context, table: String, ids: List<Long>) {
@@ -256,6 +279,7 @@ object Store {
         }
         // Links are written in your order, so a new order changes the notes already written.
         if (table == "link") markWrittenDirty(ctx)
+        if (table == "tracker") exportersChanged(ctx)
     }
 
     // --- Links: people, places, contexts ---
@@ -1303,7 +1327,7 @@ object Store {
         }
         return if (id == null) {
             v.put("pos", nextPos(ctx, "tracker"))
-            db(ctx).insertOrThrow("tracker", null, v)
+            db(ctx).insertOrThrow("tracker", null, v).also { exportersChanged(ctx) }
         } else {
             db(ctx).update("tracker", v, "id=?", args(id))
             markWrittenDirty(ctx)
@@ -1313,29 +1337,36 @@ object Store {
 
     /** The entry running at [ts], if something (not idle) was on then. */
     private fun entryAt(ctx: Context, ts: Long): Long? =
-        db(ctx).rawQuery("SELECT id, activity_id FROM entry WHERE start_ms <= ? ORDER BY start_ms DESC, id DESC LIMIT 1", args(ts)).use { c ->
-            if (c.moveToFirst() && c.getLong(1) != IDLE) c.getLong(0) else null
+        db(ctx).rawQuery(StoreSql.ENTRY_AT, args(ts)).use { c -> if (c.moveToFirst()) c.longOrNull(0) else null }
+
+    /** Binds [values] in order; null binds NULL. */
+    private fun android.database.sqlite.SQLiteStatement.bindAll(vararg values: Any?) {
+        clearBindings()
+        values.forEachIndexed { i, v ->
+            when (v) {
+                null -> bindNull(i + 1)
+                is Long -> bindLong(i + 1, v)
+                is Int -> bindLong(i + 1, v.toLong())
+                is Double -> bindDouble(i + 1, v)
+                else -> bindString(i + 1, v.toString())
+            }
         }
+    }
+
+    /** How many readings tracker [id] has. */
+    fun readingCount(ctx: Context, id: Long): Int =
+        db(ctx).rawQuery(StoreSql.READING_COUNT, args(id)).use { c -> if (c.moveToFirst()) c.getInt(0) else 0 }
 
     /**
      * Logs a reading of [t] at [ts]: a tracker moment on whatever was running then (or loose).
      * Value and amount are kept only where the tracker's kind has them. Returns the moment's id.
      */
     fun addReading(ctx: Context, t: Tracker, ts: Long, value: String, amount: Double?): Long = tx(ctx) { d ->
-        val v = ContentValues().apply {
-            put("ts", ts)
-            put("kind", MomentKind.TRACKER)
-            put("title", "")
-            put("text", "")
-            putNull("mood_id")
-            val e = entryAt(ctx, ts)
-            if (e != null) put("entry_id", e) else putNull("entry_id")
-            put("tracker_id", t.id)
-            put("value", Trackers.valueFor(t, value))
-            val a = Trackers.amountFor(t, amount)
-            if (a != null) put("amount", a) else putNull("amount")
+        val id = d.compileStatement(StoreSql.INSERT_READING).use { st ->
+            st.bindAll(ts, ts, t.id, Trackers.valueFor(t, value), Trackers.amountFor(t, amount))
+            st.executeInsert()
         }
-        val id = d.insertOrThrow("moment", null, v)
+        if (id == -1L) throw SQLException("Couldn't save the reading")
         dirtyReading(ctx, ts)
         id
     }
@@ -1352,18 +1383,19 @@ object Store {
     /** Changes a reading's time, value or amount; it moves to whatever was running at its new time. */
     fun updateReading(ctx: Context, m: Moment, t: Tracker?, ts: Long, value: String, amount: Double?) {
         if (m.kind != MomentKind.TRACKER) return
+        val (newValue, newAmount) = Trackers.edited(t, m.value, m.amount, value, amount)
         tx(ctx) { d ->
-            val v = ContentValues().apply {
-                put("ts", ts)
-                if (ts != m.ts) {
-                    val e = entryAt(ctx, ts)
-                    if (e != null) put("entry_id", e) else putNull("entry_id")
+            if (ts != m.ts) {
+                d.compileStatement(StoreSql.MOVE_READING).use { st ->
+                    st.bindAll(ts, ts, newValue, newAmount, m.id)
+                    st.executeUpdateDelete()
                 }
-                put("value", if (t != null) Trackers.valueFor(t, value) else value.trim())
-                val a = if (t != null) Trackers.amountFor(t, amount) else amount
-                if (a != null) put("amount", a) else putNull("amount")
+            } else {
+                d.compileStatement(StoreSql.UPDATE_READING).use { st ->
+                    st.bindAll(newValue, newAmount, m.id)
+                    st.executeUpdateDelete()
+                }
             }
-            d.update("moment", v, "id=?", args(m.id))
             dirtyReading(ctx, m.ts)
             dirtyReading(ctx, ts)
         }
@@ -1372,10 +1404,7 @@ object Store {
     /** Readings in [from, to), oldest first. */
     fun readings(ctx: Context, from: Long, to: Long): List<Reading> {
         val out = ArrayList<Reading>()
-        db(ctx).rawQuery(
-            "SELECT id, ts, tracker_id, value, amount, entry_id FROM moment WHERE kind = ? AND tracker_id IS NOT NULL AND ts >= ? AND ts < ? ORDER BY ts, id",
-            args(MomentKind.TRACKER, from, to),
-        ).use { c ->
+        db(ctx).rawQuery(StoreSql.READINGS_IN, args(from, to)).use { c ->
             while (c.moveToNext()) out.add(Reading(c.getLong(0), c.getLong(1), c.getLong(2), c.getString(3) ?: "", if (c.isNull(4)) null else c.getDouble(4), c.longOrNull(5)))
         }
         return out
@@ -1392,8 +1421,8 @@ object Store {
     fun dayHealth(ctx: Context, firstDay: Long, days: Int, now: Long = System.currentTimeMillis()): List<DayHealth> {
         if (days <= 0) return emptyList()
         val acts = allActs(ctx)
-        val sleepActs = acts.filter { it.name.trim().equals(SLEEP_NAME, ignoreCase = true) }.map { it.id }.toSet()
-        val moveActs = acts.filter { it.name.trim().equals(MOVE_NAME, ignoreCase = true) }.map { it.id }.toSet()
+        val sleepActs = setOfNotNull(roleAct(ctx, acts, "role_sleep_act", SLEEP_NAME))
+        val moveActs = setOfNotNull(roleAct(ctx, acts, "role_move_act", MOVE_NAME))
         val trackers = allTrackers(ctx).associateBy { it.id }
         val lastEnd = DiaryDay.add(firstDay, days)
         val from = firstDay - Sleep.LOOK_BACK_MS
@@ -1420,6 +1449,19 @@ object Store {
     }
 
     private const val SLEEP_NAME = "Sleep"
+
+    /**
+     * The activity that is Sleep (or Move), kept by id so a rename keeps working: found by its seeded
+     * name the first time (or when the remembered one is gone), then remembered.
+     */
+    private fun roleAct(ctx: Context, acts: List<Act>, key: String, name: String): Long? {
+        val p = ctx.getSharedPreferences("now", Context.MODE_PRIVATE)
+        val have = p.getLong(key, -1L)
+        if (have > 0L && acts.any { it.id == have }) return have
+        val found = acts.filter { it.name.trim().equals(name, ignoreCase = true) }.minByOrNull { if (it.archived) 1 else 0 }?.id ?: return null
+        p.edit().putLong(key, found).apply()
+        return found
+    }
     private const val MOVE_NAME = "Move"
 
     // --- Daylio ---
@@ -2197,9 +2239,6 @@ object Store {
             if (moodId != null) put("mood_id", moodId) else putNull("mood_id")
             if (entryId != null) put("entry_id", entryId) else putNull("entry_id")
             if (src != null) put("source_key", src) else putNull("source_key")
-            if (trackerId != null) put("tracker_id", trackerId) else putNull("tracker_id")
-            put("value", value)
-            if (amount != null) put("amount", amount) else putNull("amount")
         }
         val mid = if (row != null) {
             d.update("moment", v, "id=?", args(row.first))
@@ -2212,6 +2251,15 @@ object Store {
         writeTags(d, mid, tags)
         d.delete("moment_ref", "moment_id=?", args(mid))
         refs.distinct().forEach { (k, r) -> d.execSQL(StoreSql.INSERT_MOMENT_REF, arrayOf<Any>(mid, k, r)) }
+        if (trackerId != null) {
+            d.compileStatement(StoreSql.HUB_SET_READING).use { st ->
+                st.bindAll(trackerId, value, amount, mid)
+                st.executeUpdateDelete()
+            }
+        } else {
+            // No tracker in the record: a row that is a reading keeps its tracker, value and amount.
+            d.execSQL(StoreSql.HUB_KEEP_READING, arrayOf<Any>(mid))
+        }
         if (trackerId != null) dirtyReading(ctx, ts) else dirtyDay(ctx, ts)
         mid
     }

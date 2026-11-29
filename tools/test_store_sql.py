@@ -563,6 +563,63 @@ def test_v2_links_stay_chips_after_a_scan():
     check(new_id not in chips() and all(r[0] in chips() for r in before), 'only the scan-made link is off the chips')
 
 
+# --- Tracker readings ---
+
+def test_readings():
+    db = fresh_v2()
+    check(one(db, "SELECT COUNT(*) FROM tracker") == 3, 'the presets are there')
+    # 9:00 Work, 10:00 idle, 11:00 Hobby.
+    db.execute('INSERT INTO entry (id, activity_id, start_ms) VALUES (1, 5, 9000), (2, 0, 10000), (3, 8, 11000)')
+    def add(ts, tracker, value, amount):
+        cur = db.execute(SQL['INSERT_READING'], (ts, ts, tracker, value, amount))
+        return cur.lastrowid
+    a = add(9500, 3, '🚶 Walk', 30.0)      # during Work
+    b = add(10500, 2, '', None)            # while idle
+    c = add(500, 1, '', None)              # before anything was logged
+    d = add(11500, 3, 'Other', None)       # during Hobby
+    check(db.execute('SELECT id, entry_id, kind, title, text, mood_id FROM moment ORDER BY id').fetchall() ==
+          [(a, 1, 'tracker', '', '', None), (b, None, 'tracker', '', '', None), (c, None, 'tracker', '', '', None), (d, 3, 'tracker', '', '', None)],
+          'a reading goes on the running entry; idle or before the first entry: loose')
+    check(one(db, SQL['ENTRY_AT'], (9999,)) == 1 and one(db, SQL['ENTRY_AT'], (10000,)) is None and one(db, SQL['ENTRY_AT'], (1,)) is None,
+          'ENTRY_AT: the entry, NULL when idle, no row before the first entry')
+    # Same start, higher id wins (as everywhere else).
+    db.execute('INSERT INTO entry (id, activity_id, start_ms) VALUES (4, 9, 11000)')
+    check(one(db, SQL['ENTRY_AT'], (11000,)) == 4, 'ENTRY_AT: same start, the higher id')
+    db.execute('DELETE FROM entry WHERE id = 4')
+    # A note in range isn't a reading.
+    db.execute("INSERT INTO moment (ts, kind, text, entry_id) VALUES (9600, 'note', 'hi', 1)")
+    got = db.execute(SQL['READINGS_IN'], (9000, 11500)).fetchall()
+    check(got == [(a, 9500, 3, '🚶 Walk', 30.0, 1), (b, 10500, 2, '', None, None)], 'readings in [from, to), oldest first, no notes: %r' % got)
+    # Edit at the same time: value and amount change, the entry stays.
+    db.execute(SQL['UPDATE_READING'], ('🏃 Run', 20.0, a))
+    check(db.execute('SELECT ts, entry_id, value, amount FROM moment WHERE id = ?', (a,)).fetchone() == (9500, 1, '🏃 Run', 20.0), 'edit keeps time and entry')
+    # Edit keeping the old value and amount (what Trackers.edited passes for a kind that doesn't use them).
+    db.execute(SQL['UPDATE_READING'], ('🏃 Run', 20.0, a))
+    check(db.execute('SELECT value, amount FROM moment WHERE id = ?', (a,)).fetchone() == ('🏃 Run', 20.0), 'edit with the old value and amount keeps them')
+    # Moved: onto what was running at the new time.
+    db.execute(SQL['MOVE_READING'], (11200, 11200, '🏃 Run', 20.0, a))
+    check(db.execute('SELECT ts, entry_id FROM moment WHERE id = ?', (a,)).fetchone() == (11200, 3), 'moved reading goes onto Hobby')
+    db.execute(SQL['MOVE_READING'], (10100, 10100, '🏃 Run', 20.0, a))
+    check(db.execute('SELECT entry_id FROM moment WHERE id = ?', (a,)).fetchone() == (None,), 'moved into idle: loose')
+    # The edit statements never touch a note.
+    note = one(db, "SELECT id FROM moment WHERE kind = 'note'")
+    db.execute(SQL['UPDATE_READING'], ('x', 1.0, note))
+    db.execute(SQL['MOVE_READING'], (1, 1, 'x', 1.0, note))
+    check(db.execute('SELECT ts, text, value, amount FROM moment WHERE id = ?', (note,)).fetchone() == (9600, 'hi', '', None), 'notes are never edited as readings')
+    check(one(db, SQL['READING_COUNT'], (3,)) == 2 and one(db, SQL['READING_COUNT'], (2,)) == 1, 'reading counts per tracker')
+
+    # The hub: a record without a tracker for a row that is a reading keeps it a reading (1b).
+    db.execute("UPDATE moment SET kind = 'note', title = '', text = '' WHERE id = ?", (d,))  # what hubPutMoment's update writes
+    db.execute(SQL['HUB_KEEP_READING'], (d,))
+    check(db.execute('SELECT kind, tracker_id, value FROM moment WHERE id = ?', (d,)).fetchone() == ('tracker', 3, 'Other'),
+          'hub record without a tracker: the reading keeps its tracker, value and kind')
+    db.execute(SQL['HUB_KEEP_READING'], (note,))
+    check(one(db, 'SELECT kind FROM moment WHERE id = ?', (note,)) == 'note', 'a note stays a note')
+    db.execute("INSERT INTO moment (id, ts, kind) VALUES (99, 5, 'tracker')")
+    db.execute(SQL['HUB_SET_READING'], (2, '', None, 99))
+    check(db.execute('SELECT kind, tracker_id, value, amount FROM moment WHERE id = 99').fetchone() == ('tracker', 2, '', None), 'hub reading set')
+
+
 def main():
     test_delete_detaches()
     test_sticky_context()
@@ -580,10 +637,11 @@ def main():
     test_vault_index()
     test_alias_and_rename_sql()
     test_v2_links_stay_chips_after_a_scan()
+    test_readings()
     print(f'{len(failures)} failures' if failures else
           f'PASS: {len(SQL)} statements from StoreSql.kt; delete detaches moments; sticky context; check-in flow defaults and uses; free-written titles; mention index; link merge; extra activities; '
           'import dedupe (re-import, same-minute notes, native feelings); rollback on failure; '
-          'export dirty days, change counters and hashes; change reach; calendar and Toggl records by day; areas; vault cache; alias binding and rename; v2 links stay chips')
+          'export dirty days, change counters and hashes; change reach; calendar and Toggl records by day; areas; vault cache; alias binding and rename; v2 links stay chips; tracker readings (range, running entry, idle, edits, hub keeps readings)')
     sys.exit(1 if failures else 0)
 
 

@@ -347,6 +347,7 @@ class ObsidianDayTest {
         val d = DayData(2025, 4, 9, spans, moments, utc, sleep = SleepLine(t(7, 10) - (7 * 60 + 30) * 60_000L, t(7, 10), false), exerciseMs = 30 * 60_000L)
         val text = ObsidianDay.render(d)
         assertTrue(text, text.contains("\n- 7:10a 😴 Woke\n"))
+        assertTrue("the full sleep line near the top", text.startsWith("#log-now\n😴 11:40p–7:10a · 7h30\n"))
         assertTrue(text, text.contains("\n\t- 10a 🚶 Walk · 30 min\n"))
         assertTrue(text, text.contains("\n- Work 3h\n- Sleep 7h30\n- Exercise 30m\n"))
         // Only readings: still a day worth writing.

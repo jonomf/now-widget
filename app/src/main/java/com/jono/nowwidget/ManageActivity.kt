@@ -436,6 +436,9 @@ class ManageActivity : Activity() {
             setSelection(kinds.indexOf(t?.kind ?: TrackerKind.TOGGLE).coerceAtLeast(0))
         }
         box.addView(kindSpinner)
+        // Once it has readings, its kind and unit stay as they are: the readings were made for them.
+        val readings = if (t != null) Store.readingCount(this, t.id) else 0
+        val locked = readings > 0
         val optionsLabel = label("Choices, one per line (start with an emoji to show it)")
         val options = EditText(this).apply {
             hint = "🚶 Walk\n🏃 Run"
@@ -446,6 +449,11 @@ class ManageActivity : Activity() {
         }
         val unitLabel = label("")
         val unit = field("Unit, like kg or min", t?.unit ?: "")
+        if (locked) {
+            kindSpinner.isEnabled = false
+            unit.isEnabled = false
+            box.addView(note("Kind and unit are fixed: it has $readings reading" + (if (readings == 1) "" else "s") + ". Add a new tracker for a different kind."))
+        }
         box.addView(optionsLabel)
         box.addView(options)
         box.addView(unitLabel)
@@ -477,9 +485,9 @@ class ManageActivity : Activity() {
             .setPositiveButton("Save") { _, _ ->
                 val n = name.text.toString().trim()
                 if (n.isNotEmpty()) {
-                    val k = kinds.getOrElse(kindSpinner.selectedItemPosition) { TrackerKind.TOGGLE }
+                    val k = if (locked && t != null) t.kind else kinds.getOrElse(kindSpinner.selectedItemPosition) { TrackerKind.TOGGLE }
                     val opts = if (k == TrackerKind.PICK) Trackers.parseOptions(options.text.toString()) else emptyList()
-                    val u = if (k == TrackerKind.PICK || k == TrackerKind.NUMBER) unit.text.toString().trim() else ""
+                    val u = if (locked && t != null) t.unit else if (k == TrackerKind.PICK || k == TrackerKind.NUMBER) unit.text.toString().trim() else ""
                     Store.saveTracker(this, t?.id, n, Fmt.firstGrapheme(emoji.text.toString()), k, opts, u)
                     changed()
                 }

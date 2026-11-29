@@ -219,6 +219,8 @@ object ObsidianDay {
 
         val (head, headContext) = header(d)
         if (head.isNotEmpty()) out.add(head)
+        // The night that ended this day, in full: "😴 11:40p–7:10a · 7h30".
+        d.sleep?.let { out.add(Sleep.text(it, d.tz)) }
         out.add("")
 
         val merged = merge(d.spans)
