@@ -377,4 +377,26 @@ class ObsidianDayTest {
         val only = day(emptyList(), listOf(DayMoment(t(9), MomentKind.TRACKER, tracker = "💧 Water · 1 glasses"))).copy(tallies = "Water 1")
         assertEquals("#log-now\n\n- 9a 💧 Water · 1 glasses\n\n## totals\n- Water 1\n", ObsidianDay.render(only))
     }
+
+    @Test
+    fun moodAndFeelingWordsShowOnlyWhenTheyChange() {
+        val out = ObsidianDay.render(
+            day(
+                listOf(span(1, 1, "Work", "💼", "Work", t(9), t(17))),
+                listOf(
+                    feeling(t(9, 5), "good", 2, listOf("calm"), entry = 1),
+                    feeling(t(11), "good", 2, listOf("calm"), entry = 1),
+                    feeling(t(12), "Good", 2, listOf("calm"), "lunch was great", entry = 1),
+                    feeling(t(14), "good", 2, listOf("tired"), entry = 1),
+                    feeling(t(16), "meh", 3, listOf("tired"), entry = 1),
+                ),
+            ),
+        )
+        assertTrue(out, out.contains("\t- 9:05a 🙂 good · calm"))
+        assertFalse(out, out.contains("11a"))
+        assertTrue(out, out.contains("\t- 12p lunch was great"))
+        assertTrue(out, out.contains("\t- 2p tired"))
+        assertTrue(out, out.contains("\t- 4p 😐 meh"))
+        assertFalse(out, out.contains("4p 😐 meh ·"))
+    }
 }

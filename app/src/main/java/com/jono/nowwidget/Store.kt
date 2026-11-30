@@ -195,21 +195,28 @@ object Store {
         val h = helper ?: Helper(ctx.applicationContext).also { helper = it }
         val d = h.writableDatabase
         val prefs = ctx.applicationContext.getSharedPreferences("now", Context.MODE_PRIVATE)
-        if (prefs.getBoolean(Helper.REWRITE_FLAG, false)) {
-            // Once after the upgrade to 7: every (now) note already written is looked at again (only
-            // changed ones are rewritten). The exports pick the days up on their next run.
+        if (prefs.getBoolean(Helper.REWRITE_FLAG, false) || prefs.getInt(NOTE_RENDER_KEY, 0) < NOTE_RENDER) {
+            // Once after the upgrade to 7, and once each time the (now) note's look changes: every note
+            // already written (by this phone, or sent to the PC) is looked at again; only changed ones are
+            // rewritten. The exports pick the days up on their next run.
             d.beginTransaction()
             try {
                 d.execSQL(StoreSql.MARK_WRITTEN_BUMP, arrayOf<Any>(OBSIDIAN, OBSIDIAN))
                 d.execSQL(StoreSql.MARK_WRITTEN_ADD, arrayOf<Any>(OBSIDIAN, OBSIDIAN))
+                d.execSQL(StoreSql.MARK_WRITTEN_BUMP, arrayOf<Any>(HUB_NOTE, HUB_NOTE))
+                d.execSQL(StoreSql.MARK_WRITTEN_ADD, arrayOf<Any>(HUB_NOTE, HUB_NOTE))
                 d.setTransactionSuccessful()
             } finally {
                 d.endTransaction()
             }
-            prefs.edit().putBoolean(Helper.REWRITE_FLAG, false).commit()
+            prefs.edit().putBoolean(Helper.REWRITE_FLAG, false).putInt(NOTE_RENDER_KEY, NOTE_RENDER).commit()
         }
         return d
     }
+
+    /** Raise when the (now) note's rendering changes, so notes already written get redone once. 1: feelings only on change. */
+    private const val NOTE_RENDER = 1
+    private const val NOTE_RENDER_KEY = "note_render"
 
     private fun args(vararg v: Any): Array<String> = v.map { it.toString() }.toTypedArray()
 

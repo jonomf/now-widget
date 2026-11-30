@@ -217,6 +217,32 @@ object ObsidianDay {
 
     private class Item(val time: Long, val order: Int, val lines: List<String>)
 
+    /**
+     * The day's moments as the note shows them: a mood only when it differs from the day's previous
+     * mood, and feeling words only when they differ from the previous set (in time order). A feeling
+     * left with nothing to say drops out. The log itself keeps every check-in as it was.
+     */
+    fun changesOnly(moments: List<DayMoment>): java.util.IdentityHashMap<DayMoment, DayMoment> {
+        val out = java.util.IdentityHashMap<DayMoment, DayMoment>()
+        var lastMood: String? = null
+        var lastTags: Set<String>? = null
+        moments.sortedBy { it.ts }.forEach { m ->
+            val mood = m.mood.trim().lowercase()
+            val tags = m.tags.map { it.trim().lowercase() }.filter { it.isNotEmpty() }.toSet()
+            var shown = m
+            if (mood.isNotEmpty()) {
+                if (mood == lastMood) shown = shown.copy(mood = "", moodLevel = null, moodEmoji = "")
+                lastMood = mood
+            }
+            if (tags.isNotEmpty()) {
+                if (tags == lastTags) shown = shown.copy(tags = emptyList())
+                lastTags = tags
+            }
+            out[m] = shown
+        }
+        return out
+    }
+
     fun render(d: DayData): String {
         val out = ArrayList<String>()
         out.add(FIRST_LINE)
@@ -228,6 +254,7 @@ object ObsidianDay {
         d.sleep?.let { out.add(Sleep.text(it, d.tz)) }
         out.add("")
 
+        val shown = changesOnly(d.moments)
         val merged = merge(d.spans)
         val byEntry = HashMap<Long, Int>()
         merged.forEachIndexed { i, m -> m.entries.forEach { byEntry[it] = i } }
@@ -253,12 +280,12 @@ object ObsidianDay {
             if (s.running) sb.append(" (running)")
             lines.add(sb.toString())
             attached[i].forEach { mo ->
-                momentText(mo)?.let { bullet(lines, "\t", time(mo.ts, d.tz), it) }
+                momentText(shown[mo] ?: mo)?.let { bullet(lines, "\t", time(mo.ts, d.tz), it) }
             }
             items.add(Item(s.from, 0, lines))
         }
         loose.forEach { mo ->
-            momentText(mo)?.let {
+            momentText(shown[mo] ?: mo)?.let {
                 val lines = ArrayList<String>()
                 bullet(lines, "", time(mo.ts, d.tz), it)
                 items.add(Item(mo.ts, 1, lines))
