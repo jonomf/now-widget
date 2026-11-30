@@ -93,8 +93,11 @@ object ObsidianDay {
     /** Nothing but Daylio-imported check-ins: the day is only written when that's asked for. */
     fun onlyImported(d: DayData): Boolean = d.spans.isEmpty() && d.moments.isNotEmpty() && d.moments.all { it.imported }
 
-    fun hash(text: String): String =
-        MessageDigest.getInstance("SHA-256").digest(text.toByteArray(Charsets.UTF_8))
+    fun hash(text: String): String = hashBytes(text.toByteArray(Charsets.UTF_8))
+
+    /** SHA-256 hex of a file's bytes as they are ([hash] of a text is this of its UTF-8). */
+    fun hashBytes(bytes: ByteArray): String =
+        MessageDigest.getInstance("SHA-256").digest(bytes)
             .joinToString("") { b -> String.format("%02x", b.toInt() and 0xFF) }
 
     /** His short style: 9a, 10:40a, 12p, 3:05p. Past midnight (before 4am) reads the same. */

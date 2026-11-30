@@ -40,16 +40,20 @@ Fields by kind (ids of other records are global ids; the "doing nothing" activit
   number tracker's value, a pick's minutes). A time tracker's time is the moment's `ts`. Notes and
   feelings never have these three keys. A device that doesn't know trackers can skip `tracker`
   records and moments of kind `tracker`; it must keep them if it rewrites the sheet (it never does).
-- `day`: `day text hash`. One diary day's rendered `YYYY-M-D (now).md` note, for the PC to write into
+- `day`: `day text hash prev`. One diary day's rendered `YYYY-M-D (now).md` note, for the PC to write into
   the vault (only sent while the phone's Settings → Obsidian says the PC writes the notes). Id
   `<device>:d:<day>`, so each day has one record per device and a newer version replaces the text.
   `day` is the unpadded day key (`2026-11-9`, the file name without ` (now).md`); `text` the whole
   note exactly as the phone renders it (UTF-8, LF line endings, ends with a newline); `hash` the
-  SHA-256 of the text's UTF-8 bytes, lowercase hex. A writer checks the hash before writing (the hub
-  cuts a record over 50,000 characters short, which breaks it), writes the text byte for byte (no
-  BOM, no line-ending changes), and only into a file that doesn't exist, is empty, or starts with
-  `#log-now`. Only the phone makes them; never deleted. The phone ignores `day` records from other
-  devices.
+  SHA-256 of the text's UTF-8 bytes, lowercase hex; `prev` the hash of the note the phone believes
+  is in the vault for that day (the last `day` text it sent, else the note it wrote itself; `""` for
+  none). A writer checks `hash` before writing (the hub cuts a record over 50,000 characters short,
+  which breaks it), writes the text byte for byte (no BOM, no line-ending changes), and only when the
+  file is missing or blank (the whole file is whitespace), or its current bytes hash to `prev` or to
+  what that writer itself last wrote there; anything else was changed elsewhere and is left alone.
+  When the phone goes back to writing the notes itself it sends a deletion (`del`) for every `day`
+  record it made, and a writer stops writing a day whose newest record is a deletion. Only the phone
+  makes them. The phone ignores `day` records from other devices.
 
 ## Merging
 

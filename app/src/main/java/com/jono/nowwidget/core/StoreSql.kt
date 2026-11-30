@@ -106,6 +106,8 @@ object StoreSql {
     const val MARK_WRITTEN_ADD = "INSERT OR IGNORE INTO export_day (target, day, dirty) SELECT ?, local_key, 1 FROM export_state WHERE target = ?"
     const val HASH_OF_DAY = "SELECT content_hash FROM export_state WHERE target = ? AND local_key = ?"
     const val REMOTE_OF_DAY = "SELECT remote_id FROM export_state WHERE target = ? AND local_key = ?"
+    /** Back to "This phone" (left target, hub-note target): each day note the PC had, kept by day. */
+    const val HUB_NOTE_HAND_BACK = "INSERT OR REPLACE INTO export_state (target, local_key, remote_id, content_hash, synced_at) SELECT ?, local_key, remote_id, content_hash, synced_at FROM export_state WHERE target = ?"
     const val SAVE_HASH = "INSERT OR REPLACE INTO export_state (target, local_key, remote_id, content_hash, synced_at) VALUES (?, ?, ?, ?, ?)"
 
     /** The entry just before and just after a time (ts, ts): which days a change at ts can reach. */

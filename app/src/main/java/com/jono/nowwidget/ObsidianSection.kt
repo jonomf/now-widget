@@ -126,6 +126,10 @@ class ObsidianSection(private val a: Activity) {
         if (busy.isNotBlank()) lines.add(busy)
         val scanProblem = Prefs.vaultScanError(a)
         if (scanProblem.isNotBlank()) lines.add("Scan problem: $scanProblem")
+        val waiting = Prefs.vaultWaiting(a)
+        if (!Prefs.notesByPc(a) && waiting > 0) {
+            lines.add("$waiting day" + (if (waiting == 1) "" else "s") + " waiting for Obsidian Sync: the note there was written by the PC and hasn't reached this phone yet. Open Obsidian here to sync; they're written after that.")
+        }
         val problem = Prefs.vaultError(a)
         if (problem.isNotBlank()) lines.add("Problem: $problem")
         status.text = lines.joinToString("\n")
@@ -144,8 +148,10 @@ class ObsidianSection(private val a: Activity) {
         ranking.text = if (!on) "" else rankingText()
         pick.text = if (on) "Change vault folder" else "Choose vault folder"
         val idle = busy.isBlank()
-        today.isEnabled = on && idle && !pc
-        all.isEnabled = on && idle && !pc
+        today.isEnabled = idle && (if (pc) HubSync.configured(a) else on)
+        all.isEnabled = idle && (if (pc) HubSync.configured(a) else on)
+        today.text = if (pc) "Send today to the PC now" else "Write today now"
+        all.text = if (pc) "Send all days to the PC" else "Write all days"
         rescan.isEnabled = on && idle
         stop.isEnabled = on
         imported.isChecked = Prefs.exportImported(a)
@@ -180,10 +186,12 @@ class ObsidianSection(private val a: Activity) {
                     "This phone stops writing (now) notes into the vault. It still makes each day's note and sends it through the hub, " +
                         "and the PC's Now widget writes the file into the vault on its disk.\n\n" +
                         "On the PC: Now widget ⚙ → check the vault folder and turn on \"Write (now) notes\". " +
+                        "The PC writes them only while its Widgets board is open and syncing (Win+W), so they can lag until you open it. " +
                         "Notes this phone already wrote stay as they are."
                 )
                 .setNegativeButton("Cancel") { _, _ -> refresh() }
                 .setPositiveButton("The PC writes them") { _, _ ->
+                    Store.dropHubNoteRetirements(a)
                     Prefs.setNotesByPc(a, true)
                     Store.markTodayDirty(a)
                     HubSync.syncNow(a)
@@ -199,7 +207,11 @@ class ObsidianSection(private val a: Activity) {
                 )
                 .setNegativeButton("Cancel") { _, _ -> refresh() }
                 .setPositiveButton("This phone writes them") { _, _ ->
+                    // The PC's day notes are retired (deletions go out at the next sync), and a day the
+                    // PC wrote is only written over once its note has reached this phone.
+                    Store.handBackHubNotes(a)
                     Prefs.setNotesByPc(a, false)
+                    HubSync.syncNow(a)
                     Store.markTodayDirty(a)
                     ObsidianExport.onAppOpen(a)
                     refresh()
@@ -340,7 +352,10 @@ class ObsidianSection(private val a: Activity) {
 
     private fun confirmAll() {
         AlertDialog.Builder(a)
-            .setMessage("Write a note for every day that has something logged? Notes that haven't changed are rewritten with the same text. This can take a minute.")
+            .setMessage(
+                if (Prefs.notesByPc(a)) "Send the PC every day that has something logged? Only notes whose text changed go through the hub."
+                else "Write a note for every day that has something logged? Notes that haven't changed are rewritten with the same text. This can take a minute."
+            )
             .setNegativeButton("Cancel", null)
             .setPositiveButton("Write") { _, _ -> ObsidianExport.writeAll(a) }
             .show()

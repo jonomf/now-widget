@@ -130,13 +130,19 @@ object ObsidianExport {
 
     fun writeToday(ctx: Context) = task(ctx, "Writing today…") {
         val app = ctx.applicationContext
-        write(app, listOf(keyOf(Fmt.today())), force = true)
+        if (!phoneWrites(app)) sendToPc(app, listOf(Fmt.today())) else write(app, listOf(keyOf(Fmt.today())), force = true)
     }
 
     fun writeAll(ctx: Context) = task(ctx, "Writing all days…") {
         val app = ctx.applicationContext
         val days = Store.activeDays(app, Prefs.exportImported(app))
-        write(app, days.map { keyOf(it) }, force = true)
+        if (!phoneWrites(app)) sendToPc(app, days) else write(app, days.map { keyOf(it) }, force = true)
+    }
+
+    /** While the PC writes the notes, the buttons mark the days for the hub instead (only changed text is sent). */
+    private fun sendToPc(ctx: Context, dayStarts: List<Long>) {
+        Store.markDaysDirty(ctx, Store.HUB_NOTE, dayStarts)
+        HubSync.syncNow(ctx)
     }
 
     /** The first scan after choosing a folder: index it, then write whatever is already dirty. */
@@ -316,7 +322,9 @@ object ObsidianExport {
         override fun files(): List<NoteFile> =
             VaultAccess.list(ctx, tree, root).filter { !it.isDir }.map { NoteFile(it.docId, it.name) }
 
-        override fun head(docId: String): String = VaultAccess.readHead(ctx, tree, docId, 256)
+        /** The whole file: "blank" must mean the whole file is whitespace, not just its start. */
+        override fun head(docId: String): String = String(bytes(docId), Charsets.UTF_8)
+        override fun bytes(docId: String): ByteArray = VaultAccess.readAll(ctx, tree, docId)
         override fun create(name: String): String = VaultAccess.create(ctx, tree, root, name)
         override fun write(docId: String, text: String) = VaultAccess.write(ctx, tree, docId, text)
     }
@@ -328,6 +336,7 @@ object ObsidianExport {
         override fun docId(key: String): String? = Store.exportDocId(ctx, key)
         override fun saveHash(key: String, docId: String, hash: String) = Store.saveExportHash(ctx, key, docId, hash)
         override fun clearIfUnchanged(key: String, gen: Int): Boolean = Store.clearDirtyIf(ctx, key, gen)
+        override fun handedBack(key: String): String? = Store.handedBackHash(ctx, key)
     }
 
     /**
@@ -354,6 +363,7 @@ object ObsidianExport {
         var written = 0
         var unchanged = 0
         var skipped = 0
+        var waiting = 0
 
         // The folder is listed once, and only if something needs writing.
         var listing: List<NoteFile>? = null
@@ -392,10 +402,12 @@ object ObsidianExport {
                 ExportProtocol.Result.Unchanged -> unchanged++
                 ExportProtocol.Result.Skipped -> skipped++
                 is ExportProtocol.Result.Refused -> errors.add(result.why)
+                is ExportProtocol.Result.Waiting -> waiting++
                 is ExportProtocol.Result.Failed -> errors.add("$key: " + result.why)
             }
         }
         errors.addAll(dupes.map { "Duplicate: $it" })
+        Prefs.setVaultWaiting(ctx, waiting)
         return report(ctx, written, unchanged, skipped, errors)
     }
 

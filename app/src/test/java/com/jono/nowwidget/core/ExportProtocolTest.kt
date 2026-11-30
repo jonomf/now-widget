@@ -31,6 +31,9 @@ class ExportProtocolTest {
             if ((dirty[key] ?: 0) == gen) dirty[key] = 0
             return (dirty[key] ?: 0) == 0
         }
+
+        val handed = HashMap<String, String>()
+        override fun handedBack(key: String): String? = handed[key]
     }
 
     private class Folder : NoteFolder {
@@ -48,7 +51,7 @@ class ExportProtocolTest {
         }
 
         override fun files(): List<NoteFile> = files.map { NoteFile(it.key, it.value.first) }
-        override fun head(docId: String): String = files.getValue(docId).second.take(256)
+        override fun head(docId: String): String = files.getValue(docId).second
         override fun create(name: String): String {
             if (failCreate) throw IOException("no space")
             touched.add(name)
@@ -299,5 +302,73 @@ class ExportProtocolTest {
         f.touched.forEach { assertTrue(it, WriteTarget.isOurName(it)) }
         assertEquals("#person", f.files.values.first().second)
         assertNotNull(f.files.values.firstOrNull { it.first == "2025-4-10 (now).md" })
+    }
+
+    @Test
+    fun blankMeansTheWholeFileIsWhitespace() {
+        val f = Folder()
+        val spaces = " ".repeat(300)
+        f.add(name, "$spaces\nmy own words\n")
+        assertTrue("text after 300 spaces is not blank", WriteTarget.decide(name, f.files(), null, f::head) is WriteTarget.Decision.Refuse)
+        val g = Folder()
+        g.add(name, "$spaces\n\t\n")
+        assertTrue("all whitespace is blank", WriteTarget.decide(name, g.files(), null, g::head) is WriteTarget.Decision.Use)
+    }
+
+    @Test
+    fun afterThePcWroteADayOnlyAKnownFileIsWrittenOver() {
+        val pcText = "#log-now\nfrom the PC\n"
+        val mine = "#log-now\nfrom this phone\n"
+        // The file is the PC's last note (it reached the phone): written over.
+        kotlin.run {
+            val l = Ledger(); val f = Folder()
+            l.mark(key); l.saveHash(key, "old", ObsidianDay.hash(mine)); l.handed[key] = ObsidianDay.hash(pcText)
+            val id = f.add(name, pcText)
+            assertEquals(ExportProtocol.Result.Written, run(l, f))
+            assertEquals(body, f.files.getValue(id).second)
+            assertEquals(0, l.gen(key))
+        }
+        // Still this phone's own last note (Sync hasn't brought the PC's yet): allowed too.
+        kotlin.run {
+            val l = Ledger(); val f = Folder()
+            l.mark(key); l.saveHash(key, "old", ObsidianDay.hash(mine)); l.handed[key] = ObsidianDay.hash(pcText)
+            f.add(name, mine)
+            assertEquals(ExportProtocol.Result.Written, run(l, f))
+        }
+        // Something else (an older PC note, or edited elsewhere): left alone, the day stays dirty.
+        kotlin.run {
+            val l = Ledger(); val f = Folder()
+            l.mark(key); l.saveHash(key, "old", ObsidianDay.hash(mine)); l.handed[key] = ObsidianDay.hash(pcText)
+            val id = f.add(name, "#log-now\nan older PC note\n")
+            val r = run(l, f)
+            assertTrue(r.toString(), r is ExportProtocol.Result.Waiting)
+            assertEquals("#log-now\nan older PC note\n", f.files.getValue(id).second)
+            assertEquals(1, l.gen(key))
+            assertEquals(ObsidianDay.hash(mine), l.hash(key))
+        }
+        // Blank, or missing: written.
+        kotlin.run {
+            val l = Ledger(); val f = Folder()
+            l.mark(key); l.handed[key] = ObsidianDay.hash(pcText)
+            f.add(name, "  \n")
+            assertEquals(ExportProtocol.Result.Written, run(l, f))
+            val l2 = Ledger(); val f2 = Folder()
+            l2.mark(key); l2.handed[key] = ObsidianDay.hash(pcText)
+            assertEquals(ExportProtocol.Result.Written, run(l2, f2))
+        }
+        // Our own write cut short (hash "" and the same document): finished, whatever it holds.
+        kotlin.run {
+            val l = Ledger(); val f = Folder()
+            val id = f.add(name, "#log-n")
+            l.mark(key); l.saveHash(key, id, ""); l.handed[key] = ObsidianDay.hash(pcText)
+            assertEquals(ExportProtocol.Result.Written, run(l, f))
+        }
+        // Never handed to the PC: the old rule (any #log-now file of ours).
+        kotlin.run {
+            val l = Ledger(); val f = Folder()
+            l.mark(key)
+            f.add(name, "#log-now\nhand edited\n")
+            assertEquals(ExportProtocol.Result.Written, run(l, f))
+        }
     }
 }

@@ -8,8 +8,11 @@ interface NoteFolder {
     /** The files directly in the vault folder (folders left out). */
     fun files(): List<NoteFile>
 
-    /** The first bytes of a file as text. */
+    /** The whole file as text (they're small; a blank check must see all of it). */
     fun head(docId: String): String
+
+    /** The whole file's bytes, for comparing its hash with what was written. */
+    fun bytes(docId: String): ByteArray = head(docId).toByteArray(Charsets.UTF_8)
 
     /** Makes an empty file with exactly this name and returns its document id. */
     fun create(name: String): String
@@ -32,6 +35,12 @@ interface DayLedger {
 
     /** Clears the dirty mark only if the day wasn't marked again since it was at [gen]. */
     fun clearIfUnchanged(key: String, gen: Int): Boolean
+
+    /**
+     * The hash of the last note this phone sent the PC for this day, when the PC wrote the notes
+     * for a while (see [HubDayNotes]): the file there may be the PC's. Null when the PC never had it.
+     */
+    fun handedBack(key: String): String? = null
 }
 
 /** Where a day's note goes, decided from a folder listing without touching anything. */
@@ -87,6 +96,12 @@ object ExportProtocol {
         object Skipped : Result()
         /** The target is somebody else's file. The day stays dirty, and isn't retried until it changes. */
         data class Refused(val why: String) : Result()
+        /**
+         * The PC wrote this day's note for a while, and the file here is neither what this phone wrote
+         * nor what it last sent the PC: Obsidian Sync hasn't caught up (or it was changed elsewhere).
+         * Left alone; the day stays dirty and is tried again on the next run.
+         */
+        data class Waiting(val why: String) : Result()
         data class Failed(val why: String) : Result()
     }
 
@@ -130,9 +145,22 @@ object ExportProtocol {
             return Result.Unchanged
         }
         try {
-            val docId = when (val d = WriteTarget.decide(name, listing(), if (stored == "") ledger.docId(key) else null, folder::head)) {
+            val interrupted = if (stored == "") ledger.docId(key) else null
+            val handed = ledger.handedBack(key)
+            val docId = when (val d = WriteTarget.decide(name, listing(), interrupted, folder::head)) {
                 is WriteTarget.Decision.Refuse -> return Result.Refused(d.why)
-                is WriteTarget.Decision.Use -> d.docId
+                is WriteTarget.Decision.Use -> {
+                    // After the PC wrote this day: only over a blank file, our own cut-short write, or a
+                    // file that is exactly what this phone wrote or last sent the PC.
+                    if (handed != null && d.docId != interrupted) {
+                        val now = folder.bytes(d.docId)
+                        val blank = String(now, Charsets.UTF_8).removePrefix("\uFEFF").isBlank()
+                        if (!blank && ObsidianDay.hashBytes(now) !in setOfNotNull(stored?.takeIf { it.isNotEmpty() }, handed)) {
+                            return Result.Waiting("$name: waiting for Obsidian Sync (the note there isn't the one this phone or the PC wrote)")
+                        }
+                    }
+                    d.docId
+                }
                 WriteTarget.Decision.Create -> folder.create(name)
             }
             ledger.saveHash(key, docId, "")

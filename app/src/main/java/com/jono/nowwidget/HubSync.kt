@@ -8,6 +8,7 @@ import android.content.ComponentName
 import android.content.Context
 import com.jono.nowwidget.core.DiaryDay
 import com.jono.nowwidget.core.Entry
+import com.jono.nowwidget.core.HubDayNotes
 import com.jono.nowwidget.core.HubJson
 import com.jono.nowwidget.core.HubRecords
 import com.jono.nowwidget.core.IDLE
@@ -338,7 +339,7 @@ object HubSync {
             val now = System.currentTimeMillis()
             val versions = batch.map { o ->
                 val had = if (o.letter == HubRecords.DAY) notes.versions[o.gid] else ids.rows[o.gid]?.v
-                maxOf(now, (had ?: 0L) + 1)
+                HubDayNotes.version(now, had ?: 0L)
             }
             val push = batch.mapIndexed { i, o -> o.rec + mapOf("v" to versions[i], "dev" to dev) }
             val res = HubClient.post(url, HubJson.write(mapOf("key" to key, "dev" to dev, "push" to push, "since" to cursor, "limit" to 500L)))
@@ -346,7 +347,8 @@ object HubSync {
             Store.saveHubRows(ctx, saved)
             saved.forEach { ids.remember(it) }
             // A day note's record: the hash of the text sent, in target 'hub-note' (never in 'hub').
-            Store.saveHubNoteRows(ctx, batch.mapIndexedNotNull { i, o -> if (o.letter == HubRecords.DAY) Store.HubNoteRow(o.day, o.gid, o.hash, versions[i]) else null })
+            Store.saveHubNoteRows(ctx, batch.mapIndexedNotNull { i, o -> if (o.letter == HubRecords.DAY && !o.deleted) HubDayNotes.Sent(o.day, o.gid, o.hash, versions[i]) else null })
+            Store.hubNoteRetired(ctx, batch.filter { it.letter == HubRecords.DAY && it.deleted }.map { it.day })
             sent += batch.size
             (res["changes"] as? List<*>)?.forEach { c -> @Suppress("UNCHECKED_CAST") (c as? Map<String, Any?>)?.let { incoming.add(it) } }
             cursor = HubRecords.long(res, "seq") ?: cursor
@@ -367,6 +369,7 @@ object HubSync {
         val parts = ArrayList<String>()
         parts.add(if (sent == 0) "nothing to send" else "sent $sent")
         parts.add(if (applied == 0) "nothing new from other devices" else "took in $applied from other devices")
+        if (notes.retiring > 0) parts.add("retired ${notes.retiring} (now) note" + (if (notes.retiring == 1) "" else "s") + " the PC had")
         if (notes.sent > 0) parts.add("${notes.sent} (now) note" + (if (notes.sent == 1) "" else "s") + " for the PC")
         if (notes.failed.isNotEmpty()) parts.add("(now) notes not sent: " + notes.problems.take(3).joinToString("; "))
         if (skipped > 0) parts.add("$skipped not taken in (made on another install, or they point at something this phone doesn't have)")
@@ -389,26 +392,32 @@ object HubSync {
         val problems: List<String>,
         val versions: Map<String, Long>,
         val sent: Int,
+        val retiring: Int = 0,
     )
-
-    /** A record whose JSON is longer than this would be cut by the hub (a sheet cell holds 50,000 characters). */
-    private const val MAX_NOTE_JSON = 45_000
 
     /**
      * The PC writes the (now) notes (Settings → Obsidian): every dirty day of target 'hub-note' is
-     * rendered by the same code that writes them on the phone ([ObsidianExport.renderDay]), and its
-     * note goes into [out] as a `day` record when the text's hash differs from the last one sent.
-     * A day never sent whose text is exactly what this phone last wrote into the vault itself is
-     * only remembered, not sent: the file is already there (or on its way through Obsidian Sync).
-     * While the phone writes them, nothing is sent and the days stay marked for later.
+     * rendered by the same code that writes them on the phone ([ObsidianExport.renderDay]) and
+     * decided by [HubDayNotes.decide]: a `day` record goes into [out] when the text's hash differs
+     * from the last one sent; a day never sent whose text is exactly what this phone last wrote
+     * into the vault is only remembered. While the phone writes them, nothing is sent (the days stay
+     * marked for later), except the deletions of the notes the PC had ([HubDayNotes.retire]).
      */
     private fun dayNotes(ctx: Context, dev: String, out: ArrayList<Out>): Notes {
-        if (!Prefs.notesByPc(ctx)) return Notes(emptyMap(), emptySet(), emptyList(), emptyMap(), 0)
+        val versions = HashMap<String, Long>()
+        if (!Prefs.notesByPc(ctx)) {
+            val retire = HubDayNotes.retire(Store.hubNotesToRetire(ctx))
+            val days = Store.hubNotesToRetire(ctx).associate { it.gid to it.day }
+            retire.forEach { (gid, rec, had) ->
+                versions[gid] = had
+                out.add(Out(gid, HubRecords.DAY, 0L, days[gid] ?: "", rec, "-", true))
+            }
+            return Notes(emptyMap(), emptySet(), emptyList(), versions, 0, retire.size)
+        }
         val dirty = Store.dirtyDays(ctx, Store.HUB_NOTE)
         val failed = HashSet<String>()
         val problems = ArrayList<String>()
-        val versions = HashMap<String, Long>()
-        val settled = ArrayList<Store.HubNoteRow>()
+        val settled = ArrayList<HubDayNotes.Sent>()
         var sent = 0
         if (dirty.isEmpty()) return Notes(dirty, failed, problems, versions, 0)
         val lk = ObsidianExport.Lookups(ctx)
@@ -421,23 +430,20 @@ object HubSync {
             try {
                 val row = Store.hubNoteRow(ctx, key)
                 val written = Store.exportHash(ctx, key)?.takeIf { it.isNotEmpty() }
-                val text = ObsidianExport.renderDay(ctx, lk, dayStart, now, everWritten = row != null || written != null) ?: continue
-                val hash = ObsidianDay.hash(text)
-                if (row?.hash == hash) continue
-                val gid = row?.gid ?: HubRecords.dayId(dev, key)
-                if (row == null && written == hash) {
-                    settled.add(Store.HubNoteRow(key, gid, hash, 0L))
-                    continue
+                val text = ObsidianExport.renderDay(ctx, lk, dayStart, now, everWritten = row != null || written != null)
+                when (val step = HubDayNotes.decide(dev, key, text, row, written)) {
+                    HubDayNotes.Step.Skip -> {}
+                    is HubDayNotes.Step.Settle -> settled.add(step.row)
+                    is HubDayNotes.Step.TooLong -> {
+                        failed.add(key)
+                        problems.add("$key is too long for the hub")
+                    }
+                    is HubDayNotes.Step.Send -> {
+                        versions[step.gid] = step.had
+                        out.add(Out(step.gid, HubRecords.DAY, 0L, key, step.rec, step.hash, false))
+                        sent++
+                    }
                 }
-                val rec = HubRecords.dayNote(gid, key, text)
-                if (HubJson.write(rec).length > MAX_NOTE_JSON) {
-                    failed.add(key)
-                    problems.add("$key is too long for the hub")
-                    continue
-                }
-                row?.let { versions[gid] = it.v }
-                out.add(Out(gid, HubRecords.DAY, 0L, key, rec, hash, false))
-                sent++
             } catch (e: SecurityException) {
                 throw e
             } catch (e: Exception) {

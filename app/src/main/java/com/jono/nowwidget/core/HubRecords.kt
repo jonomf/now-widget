@@ -130,11 +130,13 @@ object HubRecords {
      * One diary day's `YYYY-M-D (now).md`, rendered on the phone by [ObsidianDay.render], for the PC
      * to write byte for byte: [day] the unpadded day key, [text] the whole note (UTF-8, LF line
      * endings), [hash] [ObsidianDay.hash] of it (SHA-256 hex of the UTF-8 bytes), so the PC can
-     * check it got the text whole.
+     * check it got the text whole. [prev] is the hash of the note the phone believes is in the vault
+     * for that day (the last one it sent, else the one it wrote itself; "" for none): the PC only
+     * replaces a file whose bytes hash to it (or to what the PC itself last wrote there).
      */
-    fun dayNote(gid: String, day: String, text: String): Map<String, Any?> {
+    fun dayNote(gid: String, day: String, text: String, prev: String = ""): Map<String, Any?> {
         require(isDayKey(day)) { "day $day" }
-        return mapOf("k" to "day", "id" to gid, "day" to day, "text" to text, "hash" to ObsidianDay.hash(text))
+        return mapOf("k" to "day", "id" to gid, "day" to day, "text" to text, "hash" to ObsidianDay.hash(text), "prev" to prev)
     }
 
     fun tombstone(gid: String, kind: String): Map<String, Any?> = mapOf("k" to kind, "id" to gid, "del" to true)

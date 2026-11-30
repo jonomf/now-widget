@@ -563,6 +563,22 @@ def test_v2_links_stay_chips_after_a_scan():
     check(new_id not in chips() and all(r[0] in chips() for r in before), 'only the scan-made link is off the chips')
 
 
+# --- Day notes handed back from the PC ---
+
+def test_hub_note_hand_back():
+    db = fresh_v2()
+    db.execute(SQL['SAVE_HASH'], ('hub-note', '2026-11-9', 'ph-1:d:2026-11-9', 'h9', 7))
+    db.execute(SQL['SAVE_HASH'], ('hub-note', '2026-11-8', 'ph-1:d:2026-11-8', 'h8', 3))
+    db.execute(SQL['SAVE_HASH'], ('hub-note-left', '2026-11-8', '', 'older', 1))
+    db.execute(SQL['SAVE_HASH'], ('obsidian', '2026-11-9', 'doc', 'mine', 5))
+    db.execute(SQL['HUB_NOTE_HAND_BACK'], ('hub-note-left', 'hub-note'))
+    db.execute("DELETE FROM export_state WHERE target = ?", ('hub-note',))
+    got = db.execute("SELECT local_key, remote_id, content_hash, synced_at FROM export_state WHERE target = 'hub-note-left' ORDER BY local_key").fetchall()
+    check(got == [('2026-11-8', 'ph-1:d:2026-11-8', 'h8', 3), ('2026-11-9', 'ph-1:d:2026-11-9', 'h9', 7)], 'hand back: each note the PC had, newest replaces an older left row: %r' % (got,))
+    check(one(db, "SELECT COUNT(*) FROM export_state WHERE target = 'hub-note'") == 0, 'hand back: hub-note rows gone')
+    check(one(db, SQL['HASH_OF_DAY'], ('hub-note-left', '2026-11-9')) == 'h9' and one(db, SQL['HASH_OF_DAY'], ('obsidian', '2026-11-9')) == 'mine', 'hand back: the write check sees both hashes')
+
+
 # --- Tracker readings ---
 
 def test_readings():
@@ -646,6 +662,7 @@ def main():
     test_alias_and_rename_sql()
     test_v2_links_stay_chips_after_a_scan()
     test_readings()
+    test_hub_note_hand_back()
     print(f'{len(failures)} failures' if failures else
           f'PASS: {len(SQL)} statements from StoreSql.kt; delete detaches moments; sticky context; check-in flow defaults and uses; free-written titles; mention index; link merge; extra activities; '
           'import dedupe (re-import, same-minute notes, native feelings); rollback on failure; '

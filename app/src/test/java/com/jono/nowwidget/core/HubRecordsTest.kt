@@ -135,7 +135,9 @@ class HubRecordsTest {
         assertEquals("ph-3f9a1c:d:2026-11-9", gid)
         val text = "#log-now\nAt [[The Loft]] w [[Sam]]\n\n- 9a–10:40a 🎨 Hobby \"x\"\n\t- 9:15a ☕ Caffeine · Coffee\n"
         val rec = HubRecords.dayNote(gid, "2026-11-9", text)
-        assertEquals(setOf("k", "id", "day", "text", "hash"), rec.keys)
+        assertEquals(setOf("k", "id", "day", "text", "hash", "prev"), rec.keys)
+        assertEquals("", rec["prev"])
+        assertEquals("abc", HubRecords.dayNote(gid, "2026-11-9", text, prev = "abc")["prev"])
         assertEquals("day", rec["k"])
         assertEquals(ObsidianDay.hash(text), rec["hash"])
         assertEquals(64, (rec["hash"] as String).length)
@@ -146,7 +148,7 @@ class HubRecordsTest {
         assertEquals(ObsidianDay.hash(HubRecords.str(back, "text")!!), HubRecords.str(back, "hash"))
         assertEquals("2026-11-9", HubRecords.str(back, "day"))
         assertEquals(
-            "{\"day\":\"2026-11-9\",\"hash\":\"" + ObsidianDay.hash("#log-now\n") + "\",\"id\":\"ph-1:d:2026-11-9\",\"k\":\"day\",\"text\":\"#log-now\\n\"}",
+            "{\"day\":\"2026-11-9\",\"hash\":\"" + ObsidianDay.hash("#log-now\n") + "\",\"id\":\"ph-1:d:2026-11-9\",\"k\":\"day\",\"prev\":\"\",\"text\":\"#log-now\\n\"}",
             HubJson.write(HubRecords.dayNote("ph-1:d:2026-11-9", "2026-11-9", "#log-now\n")),
         )
     }

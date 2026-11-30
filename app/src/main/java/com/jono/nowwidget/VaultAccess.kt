@@ -60,6 +60,22 @@ object VaultAccess {
     }
 
     /** The first [max] bytes of a file as text (UTF-8; a cut-off last character is harmless). */
+    /** A whole note's bytes (notes are small; anything past [max] bytes is left out). */
+    fun readAll(ctx: Context, tree: Uri, docId: String, max: Int = 8 * 1024 * 1024): ByteArray {
+        val input = ctx.contentResolver.openInputStream(docUri(tree, docId))
+            ?: throw IOException("A note couldn't be opened")
+        input.use { s ->
+            val out = java.io.ByteArrayOutputStream()
+            val buf = ByteArray(16 * 1024)
+            while (out.size() < max) {
+                val r = s.read(buf, 0, minOf(buf.size, max - out.size()))
+                if (r < 0) break
+                out.write(buf, 0, r)
+            }
+            return out.toByteArray()
+        }
+    }
+
     fun readHead(ctx: Context, tree: Uri, docId: String, max: Int = 4096): String {
         val input = ctx.contentResolver.openInputStream(docUri(tree, docId))
             ?: throw IOException("A note couldn't be opened")

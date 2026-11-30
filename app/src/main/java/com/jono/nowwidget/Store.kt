@@ -51,6 +51,7 @@ import com.jono.nowwidget.core.Exercise
 import com.jono.nowwidget.core.Reading
 import com.jono.nowwidget.core.Sleep
 import com.jono.nowwidget.core.Tallies
+import com.jono.nowwidget.core.HubDayNotes
 import com.jono.nowwidget.core.SleepLine
 import com.jono.nowwidget.core.Tracker
 import com.jono.nowwidget.core.TrackerKind
@@ -167,6 +168,13 @@ object Store {
      * days (export_day) and, per day key, the gid, hash and version last sent (export_state).
      */
     const val HUB_NOTE = "hub-note"
+
+    /**
+     * Day notes the PC had, kept after switching back to "This phone": local_key the day, remote_id
+     * the record id while its deletion still has to be sent ("" once sent), content_hash the last
+     * text sent (the phone may then write over a file with that hash), synced_at its version.
+     */
+    private const val HUB_NOTE_LEFT = "hub-note-left"
 
     /** Every export target a change marks dirty: one place marks them all. */
     private val TARGETS = listOf(OBSIDIAN, CALENDAR, TOGGL, HUB, HUB_NOTE)
@@ -1638,6 +1646,9 @@ object Store {
             d.execSQL(StoreSql.MARK_WRITTEN_ADD, arrayOf<Any>(OBSIDIAN, OBSIDIAN))
             d.execSQL(StoreSql.MARK_WRITTEN_BUMP, arrayOf<Any>(HUB_NOTE, HUB_NOTE))
             d.execSQL(StoreSql.MARK_WRITTEN_ADD, arrayOf<Any>(HUB_NOTE, HUB_NOTE))
+            // Notes this phone wrote itself are in the vault too: with the PC writing, they're redone there.
+            d.execSQL(StoreSql.MARK_WRITTEN_BUMP, arrayOf<Any>(HUB_NOTE, OBSIDIAN))
+            d.execSQL(StoreSql.MARK_WRITTEN_ADD, arrayOf<Any>(HUB_NOTE, OBSIDIAN))
             d.execSQL(StoreSql.CAL_MARK_WRITTEN_BUMP, arrayOf<Any>(CALENDAR, CALENDAR))
             d.execSQL(StoreSql.CAL_MARK_WRITTEN_ADD, arrayOf<Any>(CALENDAR, CALENDAR))
             d.execSQL(StoreSql.CAL_MARK_WRITTEN_BUMP, arrayOf<Any>(TOGGL, TOGGL))
@@ -2159,16 +2170,48 @@ object Store {
         }
     }
 
-    /** What was last sent for one day's rendered note: its record id, the text's hash, the version. */
-    class HubNoteRow(val day: String, val gid: String, val hash: String, val v: Long)
-
     /** export_state, target 'hub-note': local_key the day key, remote_id the record id, content_hash, synced_at the version. */
-    fun hubNoteRow(ctx: Context, day: String): HubNoteRow? =
+    fun hubNoteRow(ctx: Context, day: String): HubDayNotes.Sent? =
         db(ctx).rawQuery("SELECT remote_id, content_hash, synced_at FROM export_state WHERE target = ? AND local_key = ?", args(HUB_NOTE, day)).use { c ->
-            if (c.moveToFirst()) HubNoteRow(day, c.getString(0), c.getString(1), c.getLong(2)) else null
+            if (c.moveToFirst()) HubDayNotes.Sent(day, c.getString(0), c.getString(1), c.getLong(2)) else null
         }
 
-    fun saveHubNoteRows(ctx: Context, rows: Collection<HubNoteRow>) {
+    /**
+     * Back to "This phone": every day note the PC had moves to 'hub-note-left' (its deletion still to
+     * send, its hash kept for the write check) and the 'hub-note' rows are deleted.
+     */
+    fun handBackHubNotes(ctx: Context) {
+        tx(ctx) { d ->
+            d.execSQL(StoreSql.HUB_NOTE_HAND_BACK, arrayOf<Any>(HUB_NOTE_LEFT, HUB_NOTE))
+            d.execSQL("DELETE FROM export_state WHERE target = ?", arrayOf<Any>(HUB_NOTE))
+        }
+    }
+
+    /** To the PC again: deletions not sent yet are dropped (the days are sent afresh). */
+    fun dropHubNoteRetirements(ctx: Context) {
+        db(ctx).execSQL("UPDATE export_state SET remote_id = '' WHERE target = ?", arrayOf<Any>(HUB_NOTE_LEFT))
+    }
+
+    /** Day notes whose deletion still has to be sent. */
+    fun hubNotesToRetire(ctx: Context): List<HubDayNotes.Sent> {
+        val out = ArrayList<HubDayNotes.Sent>()
+        db(ctx).rawQuery("SELECT local_key, remote_id, content_hash, synced_at FROM export_state WHERE target = ? AND remote_id <> ''", args(HUB_NOTE_LEFT)).use { c ->
+            while (c.moveToNext()) out.add(HubDayNotes.Sent(c.getString(0), c.getString(1), c.getString(2), c.getLong(3)))
+        }
+        return out
+    }
+
+    /** The deletions of these days' notes were sent: the rows stay only for their hash. */
+    fun hubNoteRetired(ctx: Context, days: Collection<String>) {
+        if (days.isEmpty()) return
+        tx(ctx) { d -> days.forEach { d.execSQL("UPDATE export_state SET remote_id = '' WHERE target = ? AND local_key = ?", arrayOf<Any>(HUB_NOTE_LEFT, it)) } }
+    }
+
+    /** The last note sent the PC for [day], if the PC ever had it (for DayLedger.handedBack). */
+    fun handedBackHash(ctx: Context, day: String): String? =
+        db(ctx).rawQuery(StoreSql.HASH_OF_DAY, args(HUB_NOTE_LEFT, day)).use { c -> if (c.moveToFirst()) c.getString(0).ifEmpty { null } else null }
+
+    fun saveHubNoteRows(ctx: Context, rows: Collection<HubDayNotes.Sent>) {
         if (rows.isEmpty()) return
         tx(ctx) { d ->
             rows.forEach { r ->
@@ -2183,6 +2226,7 @@ object Store {
             d.execSQL("DELETE FROM export_state WHERE target = ?", arrayOf<Any>(HUB))
             d.execSQL("DELETE FROM export_day WHERE target = ?", arrayOf<Any>(HUB))
             d.execSQL("DELETE FROM export_state WHERE target = ?", arrayOf<Any>(HUB_NOTE))
+            d.execSQL("UPDATE export_state SET remote_id = '' WHERE target = ?", arrayOf<Any>(HUB_NOTE_LEFT))
         }
     }
 
@@ -2427,6 +2471,10 @@ object Prefs {
      * from the rendered notes this phone sends through the hub (record kind `day`). While it's the
      * PC, the phone never writes into the vault (it still reads it for the index).
      */
+    /** Days the last write run left alone because the PC's note hasn't arrived through Obsidian Sync yet. */
+    fun vaultWaiting(ctx: Context): Int = p(ctx).getInt("vault_waiting", 0)
+    fun setVaultWaiting(ctx: Context, n: Int) = p(ctx).edit().putInt("vault_waiting", n).apply()
+
     fun notesByPc(ctx: Context): Boolean = p(ctx).getBoolean("notes_by_pc", false)
     fun setNotesByPc(ctx: Context, on: Boolean) = p(ctx).edit().putBoolean("notes_by_pc", on).apply()
 
