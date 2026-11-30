@@ -58,6 +58,12 @@ object ObsidianExport {
 
     fun configured(ctx: Context): Boolean = Prefs.vaultTree(ctx) != null && Prefs.vaultRoot(ctx) != null
 
+    /** This phone writes the (now) notes (the default). When the PC does, the vault is only read. */
+    fun phoneWrites(ctx: Context): Boolean = !Prefs.notesByPc(ctx)
+
+    /** What the buttons and status say while the PC writes the notes. */
+    const val PC_WRITES = "The PC writes the (now) notes (Settings → Obsidian); this phone sends them through the hub."
+
     private fun notifyListeners() = listeners.forEach { it() }
 
     /**
@@ -66,7 +72,7 @@ object ObsidianExport {
      */
     fun changed(ctx: Context) {
         try {
-            if (!configured(ctx)) return
+            if (!configured(ctx) || !phoneWrites(ctx)) return
             // A run in progress looks at the dirty days again before it ends, and a job that's running
             // would be cancelled by scheduling its own id: neither needs another schedule.
             if (writing.get() || ExportJob.active) return
@@ -113,7 +119,7 @@ object ObsidianExport {
                 val app = ctx.applicationContext
                 if (System.currentTimeMillis() - Prefs.vaultLastScan(app) > SCAN_EVERY_MS) scanNow(app, deep = false)
                 Store.markTodayDirty(app)
-                writeDirty(app)
+                if (phoneWrites(app)) writeDirty(app)
             } finally {
                 openRunning.set(false)
             }
@@ -137,13 +143,13 @@ object ObsidianExport {
     fun startUp(ctx: Context) = task(ctx, "Scanning the vault…") {
         val app = ctx.applicationContext
         scanNow(app, deep = true)
-        writeDirty(app)
+        if (phoneWrites(app)) writeDirty(app)
     }
 
     /** The debounced job. */
     fun runJob(ctx: Context) {
         synchronized(lock) {
-            if (!configured(ctx)) return
+            if (!configured(ctx) || !phoneWrites(ctx)) return
             busy = "Writing notes…"
             notifyListeners()
             try {
@@ -160,7 +166,7 @@ object ObsidianExport {
     /** After a job has finished: a change that came in right at the end still gets its own job. */
     fun scheduleIfPending(ctx: Context) {
         try {
-            if (configured(ctx) && pendingNow(ctx)) ExportJob.schedule(ctx.applicationContext)
+            if (configured(ctx) && phoneWrites(ctx) && pendingNow(ctx)) ExportJob.schedule(ctx.applicationContext)
         } catch (e: Exception) {
             // The days stay dirty; the next app open writes them.
         }
@@ -193,6 +199,7 @@ object ObsidianExport {
      * just tried: a change made while this ran is picked up here instead of by another schedule.
      */
     private fun writeDirty(ctx: Context) {
+        if (!phoneWrites(ctx)) return
         writing.set(true)
         val attempted = HashMap<String, Int>()
         try {
@@ -210,7 +217,7 @@ object ObsidianExport {
             writing.set(false)
         }
         // Not from inside the job: scheduling a running job's own id would cancel it (see ExportJob).
-        if (!ExportJob.active && pendingNow(ctx)) ExportJob.schedule(ctx.applicationContext)
+        if (!ExportJob.active && phoneWrites(ctx) && pendingNow(ctx)) ExportJob.schedule(ctx.applicationContext)
     }
 
     // --- Writing ---
@@ -275,7 +282,24 @@ object ObsidianExport {
             )
         }
         val health = Store.dayHealth(ctx, dayStart, 1, now).firstOrNull()
-        return DayData(y, m, d, daySpans, dayMoments, TimeZone.getDefault(), lk.notes, health?.sleep, health?.exerciseMs)
+        return DayData(
+            y, m, d, daySpans, dayMoments, TimeZone.getDefault(), lk.notes, health?.sleep, health?.exerciseMs,
+            tallies = Store.dayTallies(ctx, dayStart, lk.trackers),
+        )
+    }
+
+    /**
+     * One day's (now) note, the one renderer for this phone's writes and for the notes it sends the
+     * PC: null when there's nothing to write (only imported check-ins and that's off; or no content
+     * and nothing was ever written for it, [everWritten]).
+     */
+    fun renderDay(ctx: Context, lk: Lookups, dayStart: Long, now: Long, everWritten: Boolean): String? {
+        val data = dayData(ctx, lk, dayStart, now)
+        return when {
+            ObsidianDay.onlyImported(data) && !Prefs.exportImported(ctx) -> null
+            !ObsidianDay.hasContent(data) && !everWritten -> null
+            else -> ObsidianDay.render(data)
+        }
     }
 
     fun parseKey(key: String): Triple<Int, Int, Int>? {
@@ -314,6 +338,7 @@ object ObsidianExport {
      * file is checked and recreated if it's gone. Only the app's own notes are ever opened for writing.
      */
     fun write(ctx: Context, keys: List<String>, force: Boolean): WriteReport {
+        if (!phoneWrites(ctx)) return WriteReport(0, 0, 0, listOf(PC_WRITES))
         val tree = Uri.parse(Prefs.vaultTree(ctx) ?: return report(ctx, 0, 0, 0, listOf("No vault folder is chosen")))
         val root = Prefs.vaultRoot(ctx) ?: return report(ctx, 0, 0, 0, listOf("No vault folder is chosen"))
         val held = ctx.contentResolver.persistedUriPermissions.any { it.uri == tree && it.isWritePermission }
@@ -323,7 +348,6 @@ object ObsidianExport {
 
         val now = System.currentTimeMillis()
         val lk = Lookups(ctx)
-        val includeImported = Prefs.exportImported(ctx)
         val ledger = StoreLedger(ctx)
         val folder = RealFolder(ctx, tree, root)
         val errors = ArrayList<String>()
@@ -352,12 +376,7 @@ object ObsidianExport {
             val name = ObsidianDay.fileName(ymd.first, ymd.second, ymd.third)
             val result = try {
                 ExportProtocol.writeDay(ledger, folder, ::notes, key, name, force) {
-                    val data = dayData(ctx, lk, dayStart, now)
-                    when {
-                        ObsidianDay.onlyImported(data) && !includeImported -> null
-                        !ObsidianDay.hasContent(data) && ledger.hash(key) == null -> null
-                        else -> ObsidianDay.render(data)
-                    }
+                    renderDay(ctx, lk, dayStart, now, everWritten = ledger.hash(key) != null)
                 }
             } catch (e: SecurityException) {
                 errors.add(describe(e))

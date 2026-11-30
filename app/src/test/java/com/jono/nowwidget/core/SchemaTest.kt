@@ -9,7 +9,7 @@ import org.junit.Test
 class SchemaTest {
     @Test
     fun oneStatementPerString() {
-        (Schema.create() + Schema.upgradeFrom1() + Schema.upgradeFrom2() + Schema.upgradeFrom3() + Schema.upgradeFrom4() + Schema.upgradeFrom5() + Schema.upgradeFrom6()).forEach { s ->
+        (Schema.create() + Schema.upgradeFrom1() + Schema.upgradeFrom2() + Schema.upgradeFrom3() + Schema.upgradeFrom4() + Schema.upgradeFrom5() + Schema.upgradeFrom6() + Schema.upgradeFrom7()).forEach { s ->
             assertFalse(s, s.contains(";"))
             assertTrue(s, s.startsWith("CREATE") || s.startsWith("INSERT") || s.startsWith("ALTER"))
         }
@@ -31,15 +31,26 @@ class SchemaTest {
         assertEquals(Schema.NEW_IN_V7, Schema.create().filter { it in Schema.NEW_IN_V7 })
         assertEquals(Schema.NEW_IN_V7 + Schema.SEED_TRACKERS, Schema.upgradeFrom6())
         assertEquals(Schema.SEED_TRACKERS, Schema.create().filter { it in Schema.SEED_TRACKERS })
-        assertEquals(7, Schema.VERSION)
+        assertEquals(Schema.SEED_TRACKERS_V8, Schema.upgradeFrom7())
+        assertEquals(Schema.SEED_TRACKERS_V8, Schema.create().takeLast(Schema.SEED_TRACKERS_V8.size))
+        assertEquals(8, Schema.VERSION)
     }
 
     @Test
     fun upgradeNeverDropsOrRewritesOldData() {
-        (Schema.upgradeFrom1() + Schema.upgradeFrom2() + Schema.upgradeFrom3() + Schema.upgradeFrom4() + Schema.upgradeFrom5() + Schema.upgradeFrom6()).forEach { s ->
+        (Schema.upgradeFrom1() + Schema.upgradeFrom2() + Schema.upgradeFrom3() + Schema.upgradeFrom4() + Schema.upgradeFrom5() + Schema.upgradeFrom6() + Schema.upgradeFrom7()).forEach { s ->
             val u = s.uppercase()
             assertFalse(s, u.startsWith("DROP") || u.startsWith("DELETE") || u.startsWith("UPDATE"))
             assertFalse(s, u.startsWith("INSERT INTO PERSON") || u.startsWith("INSERT INTO ENTRY "))
+        }
+    }
+
+    @Test
+    fun v8PresetsAreAddedOnceAndAfterTheOthers() {
+        assertEquals(4, Schema.SEED_TRACKERS_V8.size)
+        listOf("water", "caffeine", "meds", "weight").zip(Schema.SEED_TRACKERS_V8).forEach { (preset, s) ->
+            assertTrue(s, s.contains("'$preset' WHERE NOT EXISTS (SELECT 1 FROM tracker WHERE preset = '$preset'"))
+            assertTrue(s, s.contains("(SELECT COALESCE(MAX(pos), -1) + 1 FROM tracker), 0, '$preset'"))
         }
     }
 }

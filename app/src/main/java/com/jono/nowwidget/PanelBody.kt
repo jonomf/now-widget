@@ -261,21 +261,41 @@ class PanelBody(
         val logged = today.map { it.trackerId }.toSet()
         if (track.open != null && trackers.none { it.id == track.open }) track.open = null
         val row = wrap()
+        fun toggleEditor(t: Tracker) {
+            if (track.open == t.id) {
+                track.open = null
+            } else {
+                track.open = t.id
+                track.draft = ReadingDraft()
+            }
+            redraw()
+        }
         trackers.forEach { t ->
-            row.addView(a.chip(t.label, track.open == t.id) {
-                if (t.kind == TrackerKind.TOGGLE) {
-                    track.open = null
-                    save(t, System.currentTimeMillis(), "", null)
-                } else {
-                    if (track.open == t.id) {
+            val quick = Trackers.quickAmount(t)
+            // A toggle logs at a tap, and Water adds 1 ("+1 glass"); holding either opens the editor
+            // (a toggle's note, another amount). The others open it at a tap.
+            val label = if (quick != null) t.label + " ＋" + Trackers.number(quick) else t.label
+            row.addView(a.chip(label, track.open == t.id) {
+                when {
+                    t.kind == TrackerKind.TOGGLE -> {
                         track.open = null
-                    } else {
-                        track.open = t.id
-                        track.draft = ReadingDraft()
+                        save(t, System.currentTimeMillis(), "", null)
                     }
-                    redraw()
+                    quick != null -> {
+                        track.open = null
+                        save(t, System.currentTimeMillis(), "", quick)
+                    }
+                    else -> toggleEditor(t)
                 }
-            }.apply { if (track.open != t.id && t.id in logged) a.setChipLight(this) })
+            }.apply {
+                if (track.open != t.id && t.id in logged) a.setChipLight(this)
+                if (t.kind == TrackerKind.TOGGLE || quick != null) {
+                    setOnLongClickListener {
+                        toggleEditor(t)
+                        true
+                    }
+                }
+            })
         }
         trackers.firstOrNull { it.id == track.open }?.let { editor(it) }
         // Today's readings, newest first, so a tap shows it took.
@@ -286,8 +306,8 @@ class PanelBody(
         }
     }
 
-    private fun save(t: Tracker, ts: Long, value: String, amount: Double?) {
-        Store.addReading(a, t, ts, value, amount)
+    private fun save(t: Tracker, ts: Long, value: String, amount: Double?, note: String = "") {
+        Store.addReading(a, t, ts, value, amount, note)
         track.open = null
         track.draft = ReadingDraft()
         changed()
@@ -314,7 +334,7 @@ class PanelBody(
             if (!form.valid()) {
                 Toast.makeText(a, if (t.kind == TrackerKind.PICK) "Pick one first" else "Fill it in first", Toast.LENGTH_SHORT).show()
             } else {
-                save(t, System.currentTimeMillis(), form.value(), form.amount())
+                save(t, System.currentTimeMillis(), form.value(), form.amount(), form.note())
             }
         })
         actions.addView(a.chip("Cancel", false) {

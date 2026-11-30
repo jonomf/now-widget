@@ -476,7 +476,12 @@ class ManageActivity : Activity() {
         }
         if (t?.preset != null) box.addView(note(when (t.preset) {
             TrackerPreset.BED, TrackerPreset.WOKE -> "Built in: it fills in your sleep line when there's no 😴 Sleep entry, or corrects one. Renaming it is fine."
-            else -> "Built in: it counts as exercise, with 🏃 Move. Renaming it is fine."
+            TrackerPreset.EXERCISE -> "Built in: it counts as exercise, with 🏃 Move. Renaming it is fine."
+            TrackerPreset.WATER -> "Built in: one tap on the panel adds 1 (hold it for another amount); the (now) note counts the day's total. Renaming it is fine."
+            TrackerPreset.CAFFEINE -> "Built in: the (now) note counts the day's drinks (a drink with cups counts that many). Renaming it is fine."
+            TrackerPreset.MEDS -> "Built in: a tap logs it as taken (hold it to add a note); the (now) note shows ✓ on days you logged it. Renaming it is fine."
+            TrackerPreset.WEIGHT -> "Built in: the (now) note shows the day's last reading. Renaming it is fine."
+            else -> "Built in. Renaming it is fine."
         }))
 
         val b = AlertDialog.Builder(this)

@@ -364,4 +364,17 @@ class ObsidianDayTest {
         val ev = CalendarDay.events(d).single()
         assertTrue(ev.description, ev.description.startsWith("9:30a 🚶 Walk · 30 min\n"))
     }
+
+    @Test
+    fun trackerTotalsGoLastInTotals() {
+        val out = ObsidianDay.render(fullDay().copy(tallies = "Water 6 · Caffeine 2 · Meds ✓ · Weight 172.4 lb"))
+        assertTrue(out, out.endsWith(
+            "## totals\n- Work 3h 30m · Body 1h 55m · Play 1h 40m\n- Water 6 · Caffeine 2 · Meds ✓ · Weight 172.4 lb\n"
+        ))
+        assertEquals("no tallies: the same bytes as before", ObsidianDay.render(fullDay()), ObsidianDay.render(fullDay().copy(tallies = null)))
+        assertEquals("blank tallies are left out", ObsidianDay.render(fullDay()), ObsidianDay.render(fullDay().copy(tallies = "  ")))
+        // A day with only readings still gets its totals section.
+        val only = day(emptyList(), listOf(DayMoment(t(9), MomentKind.TRACKER, tracker = "💧 Water · 1 glasses"))).copy(tallies = "Water 1")
+        assertEquals("#log-now\n\n- 9a 💧 Water · 1 glasses\n\n## totals\n- Water 1\n", ObsidianDay.render(only))
+    }
 }

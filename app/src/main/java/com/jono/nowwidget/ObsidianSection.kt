@@ -30,6 +30,12 @@ class ObsidianSection(private val a: Activity) {
     private lateinit var rescan: Button
     private lateinit var stop: Button
     private lateinit var imported: Switch
+    private lateinit var byPhone: TextView
+    private lateinit var byPc: TextView
+    private val writer = TextView(a).apply {
+        textSize = 14f
+        setPadding(0, a.dp(2), 0, a.dp(8))
+    }
     private val ranking = TextView(a).apply {
         textSize = 14f
         setPadding(0, a.dp(4), 0, a.dp(8))
@@ -49,6 +55,14 @@ class ObsidianSection(private val a: Activity) {
                 "Android won't let any app use the top of the phone's storage or the Download folder itself."
         ))
         view.addView(status)
+        view.addView(a.label("Who writes (now) notes"))
+        val who = WrapLayout(a)
+        byPhone = a.chip("This phone", !Prefs.notesByPc(a)) { setWriter(pc = false) }
+        byPc = a.chip("The PC (through the hub)", Prefs.notesByPc(a)) { setWriter(pc = true) }
+        who.addView(byPhone)
+        who.addView(byPc)
+        view.addView(who)
+        view.addView(writer)
         today = button("Write today now") { ObsidianExport.writeToday(a) }
         all = button("Write all days") { confirmAll() }
         rescan = button("Rescan vault and daily notes") { ObsidianExport.rescan(a) }
@@ -115,14 +129,83 @@ class ObsidianSection(private val a: Activity) {
         val problem = Prefs.vaultError(a)
         if (problem.isNotBlank()) lines.add("Problem: $problem")
         status.text = lines.joinToString("\n")
+        val pc = Prefs.notesByPc(a)
+        a.setChipOn(byPhone, !pc)
+        a.setChipOn(byPc, pc)
+        writer.text = if (!pc) {
+            "This phone writes them into the vault folder; Obsidian Sync carries them to the PC."
+        } else {
+            val waiting = Store.dirtyDays(a, Store.HUB_NOTE).size
+            "The PC writes them: this phone makes each note and sends it through the hub, and the PC's Now widget writes the file " +
+                "(turn on \"Write (now) notes\" in its settings). This phone doesn't write into the vault; it only reads it for people and places." +
+                (if (!HubSync.configured(a)) "\nThe hub isn't on, so nothing is being sent: set it up in Settings → Hub." else "") +
+                (if (waiting > 0) "\nDays waiting to send: $waiting" else "")
+        }
         ranking.text = if (!on) "" else rankingText()
         pick.text = if (on) "Change vault folder" else "Choose vault folder"
         val idle = busy.isBlank()
-        today.isEnabled = on && idle
-        all.isEnabled = on && idle
+        today.isEnabled = on && idle && !pc
+        all.isEnabled = on && idle && !pc
         rescan.isEnabled = on && idle
         stop.isEnabled = on
         imported.isChecked = Prefs.exportImported(a)
+    }
+
+    /**
+     * Switches who writes the (now) notes. To the PC needs the hub (set up and on), since that's the
+     * only way the notes get there. Back to the phone: it picks up every day that changed meanwhile.
+     */
+    private fun setWriter(pc: Boolean) {
+        if (pc == Prefs.notesByPc(a)) {
+            refresh()
+            return
+        }
+        if (pc && !HubSync.configured(a)) {
+            AlertDialog.Builder(a)
+                .setTitle("Set up the hub first")
+                .setMessage(
+                    "The PC gets the notes through the Now hub, and the hub isn't " +
+                        (if (HubPrefs.url(a) == null || HubPrefs.key(a) == null) "set up" else "turned on") +
+                        " on this phone yet. Connect it in Settings → Hub (and on the PC's Now widget), then come back here."
+                )
+                .setPositiveButton("OK", null)
+                .show()
+            refresh()
+            return
+        }
+        if (pc) {
+            AlertDialog.Builder(a)
+                .setTitle("Let the PC write (now) notes?")
+                .setMessage(
+                    "This phone stops writing (now) notes into the vault. It still makes each day's note and sends it through the hub, " +
+                        "and the PC's Now widget writes the file into the vault on its disk.\n\n" +
+                        "On the PC: Now widget ⚙ → check the vault folder and turn on \"Write (now) notes\". " +
+                        "Notes this phone already wrote stay as they are."
+                )
+                .setNegativeButton("Cancel") { _, _ -> refresh() }
+                .setPositiveButton("The PC writes them") { _, _ ->
+                    Prefs.setNotesByPc(a, true)
+                    Store.markTodayDirty(a)
+                    HubSync.syncNow(a)
+                    refresh()
+                }
+                .show()
+        } else {
+            AlertDialog.Builder(a)
+                .setTitle("Write (now) notes on this phone again?")
+                .setMessage(
+                    "This phone writes the notes into the vault again, starting with every day that changed meanwhile. " +
+                        "Turn off \"Write (now) notes\" on the PC too, so only one device writes them."
+                )
+                .setNegativeButton("Cancel") { _, _ -> refresh() }
+                .setPositiveButton("This phone writes them") { _, _ ->
+                    Prefs.setNotesByPc(a, false)
+                    Store.markTodayDirty(a)
+                    ObsidianExport.onAppOpen(a)
+                    refresh()
+                }
+                .show()
+        }
     }
 
     private fun stamp(ms: Long): String = Fmt.day(ms) + ", " + Fmt.time(a, ms)

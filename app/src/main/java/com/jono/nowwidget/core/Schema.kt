@@ -19,9 +19,12 @@ package com.jono.nowwidget.core
  * Version 7 is trackers: a `tracker` table (seeded with the Bed, Woke and Exercise presets) and
  * three new nullable-or-defaulted columns on `moment` for a reading (`tracker_id`, `value`,
  * `amount`). Existing moments keep NULL / '' / NULL, which means "not a reading".
+ * Version 8 only adds rows: four more preset trackers (Water, Caffeine, Meds, Weight), after the
+ * ones already there, each only if no tracker has its preset mark or its name yet. Nothing that
+ * exists changes.
  */
 object Schema {
-    const val VERSION = 7
+    const val VERSION = 8
 
     /**
      * The version 1 tables as version 2 has them: build 6's DDL, plus entry.context_id at the end
@@ -135,6 +138,20 @@ object Schema {
     )
     // END SEED_TRACKERS
 
+    /**
+     * Version 8's presets, on a fresh install (after [SEED_TRACKERS]) and on the upgrade to 8 alike:
+     * each goes after every tracker there (pos = the highest + 1), unarchived, and is skipped when a
+     * tracker already has its preset mark or (any case) its name, so one he made by hand isn't doubled.
+     */
+    // BEGIN SEED_TRACKERS_V8
+    val SEED_TRACKERS_V8: List<String> = listOf(
+        "INSERT INTO tracker (name, emoji, kind, options, unit, pos, archived, preset) SELECT 'Water', '💧', 'number', '', 'glasses', (SELECT COALESCE(MAX(pos), -1) + 1 FROM tracker), 0, 'water' WHERE NOT EXISTS (SELECT 1 FROM tracker WHERE preset = 'water' OR lower(trim(name)) = 'water')",
+        "INSERT INTO tracker (name, emoji, kind, options, unit, pos, archived, preset) SELECT 'Caffeine', '☕', 'pick', 'Coffee' || char(10) || 'Tea' || char(10) || 'Espresso' || char(10) || 'Soda' || char(10) || 'Other', 'cups', (SELECT COALESCE(MAX(pos), -1) + 1 FROM tracker), 0, 'caffeine' WHERE NOT EXISTS (SELECT 1 FROM tracker WHERE preset = 'caffeine' OR lower(trim(name)) = 'caffeine')",
+        "INSERT INTO tracker (name, emoji, kind, options, unit, pos, archived, preset) SELECT 'Meds', '💊', 'toggle', '', '', (SELECT COALESCE(MAX(pos), -1) + 1 FROM tracker), 0, 'meds' WHERE NOT EXISTS (SELECT 1 FROM tracker WHERE preset = 'meds' OR lower(trim(name)) = 'meds')",
+        "INSERT INTO tracker (name, emoji, kind, options, unit, pos, archived, preset) SELECT 'Weight', '⚖️', 'number', '', 'lb', (SELECT COALESCE(MAX(pos), -1) + 1 FROM tracker), 0, 'weight' WHERE NOT EXISTS (SELECT 1 FROM tracker WHERE preset = 'weight' OR lower(trim(name)) = 'weight')",
+    )
+    // END SEED_TRACKERS_V8
+
     /** Daylio's five default moods. Level 1 is the best. */
     // BEGIN SEED_MOODS
     val SEED_MOODS: List<String> = listOf(
@@ -161,7 +178,7 @@ object Schema {
     // END UPGRADE_1_2
 
     /** Everything a fresh install runs (activities are seeded separately, with colors). */
-    fun create(): List<String> = BASE + NEW_IN_V2 + NEW_IN_V3 + NEW_IN_V4 + NEW_IN_V5 + NEW_IN_V6 + NEW_IN_V7 + SEED_MOODS + SEED_TRACKERS
+    fun create(): List<String> = BASE + NEW_IN_V2 + NEW_IN_V3 + NEW_IN_V4 + NEW_IN_V5 + NEW_IN_V6 + NEW_IN_V7 + SEED_MOODS + SEED_TRACKERS + SEED_TRACKERS_V8
 
     /** Version 1 to 2, in order. The helper runs this, then [upgradeFrom2], inside one transaction. */
     fun upgradeFrom1(): List<String> = NEW_IN_V2 + SEED_MOODS + UPGRADE_1_2
@@ -180,4 +197,7 @@ object Schema {
 
     /** Version 6 to 7. */
     fun upgradeFrom6(): List<String> = NEW_IN_V7 + SEED_TRACKERS
+
+    /** Version 7 to 8: rows only. */
+    fun upgradeFrom7(): List<String> = SEED_TRACKERS_V8
 }

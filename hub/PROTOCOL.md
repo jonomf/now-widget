@@ -11,8 +11,8 @@ Everything in the log is a **record**, a JSON object. Each has:
 
 | field | meaning |
 |---|---|
-| `k` | kind: `act`, `link`, `mood`, `tag`, `tracker`, `entry`, `moment` |
-| `id` | global id, never reused: `<device>:<letter>:<local id or uuid>` (letters `a l m t k e n`) |
+| `k` | kind: `act`, `link`, `mood`, `tag`, `tracker`, `entry`, `moment`, `day` |
+| `id` | global id, never reused: `<device>:<letter>:<local id or uuid>` (letters `a l m t k e n d`) |
 | `v` | version: milliseconds when this version was made; a newer `v` wins |
 | `dev` | the device that made this version |
 | `del` | `true` for a deletion (then only `k id v dev del` are set) |
@@ -29,7 +29,8 @@ Fields by kind (ids of other records are global ids; the "doing nothing" activit
 - `tag`: `name emoji pos archived` (feeling words)
 - `tracker`: `name emoji kind options unit pos archived preset`. `kind` `toggle`/`pick`/`number`/`text`/`time`;
   `options` a pick's choices, one per line (`\n`); `unit` a number's unit, or a pick's optional amount unit
-  (`min`); `preset` `sleep-bed`, `sleep-woke`, `exercise` or null (the built-in ones, found by this, not by name)
+  (`min`); `preset` `sleep-bed`, `sleep-woke`, `exercise`, `water`, `caffeine`, `meds`, `weight` or null
+  (the built-in ones, found by this, not by name)
 - `entry`: `act start links ctx title extras`. An entry runs until the next one starts.
   `start` ms; `links` [ids]; `ctx` id or null; `title` free-written words or null; `extras` [act ids]
 - `moment`: `ts kind title text mood entry tags refs src`. `kind` `note`/`feeling`/`tracker`; `mood`, `entry`
@@ -39,6 +40,16 @@ Fields by kind (ids of other records are global ids; the "doing nothing" activit
   number tracker's value, a pick's minutes). A time tracker's time is the moment's `ts`. Notes and
   feelings never have these three keys. A device that doesn't know trackers can skip `tracker`
   records and moments of kind `tracker`; it must keep them if it rewrites the sheet (it never does).
+- `day`: `day text hash`. One diary day's rendered `YYYY-M-D (now).md` note, for the PC to write into
+  the vault (only sent while the phone's Settings → Obsidian says the PC writes the notes). Id
+  `<device>:d:<day>`, so each day has one record per device and a newer version replaces the text.
+  `day` is the unpadded day key (`2026-11-9`, the file name without ` (now).md`); `text` the whole
+  note exactly as the phone renders it (UTF-8, LF line endings, ends with a newline); `hash` the
+  SHA-256 of the text's UTF-8 bytes, lowercase hex. A writer checks the hash before writing (the hub
+  cuts a record over 50,000 characters short, which breaks it), writes the text byte for byte (no
+  BOM, no line-ending changes), and only into a file that doesn't exist, is empty, or starts with
+  `#log-now`. Only the phone makes them; never deleted. The phone ignores `day` records from other
+  devices.
 
 ## Merging
 

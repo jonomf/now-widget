@@ -567,7 +567,9 @@ def test_v2_links_stay_chips_after_a_scan():
 
 def test_readings():
     db = fresh_v2()
-    check(one(db, "SELECT COUNT(*) FROM tracker") == 3, 'the presets are there')
+    check(one(db, "SELECT COUNT(*) FROM tracker") == 7, 'the presets are there')
+    check(db.execute("SELECT preset FROM tracker ORDER BY pos, id").fetchall() ==
+          [('sleep-bed',), ('sleep-woke',), ('exercise',), ('water',), ('caffeine',), ('meds',), ('weight',)], 'v8 presets after the v7 ones')
     # 9:00 Work, 10:00 idle, 11:00 Hobby.
     db.execute('INSERT INTO entry (id, activity_id, start_ms) VALUES (1, 5, 9000), (2, 0, 10000), (3, 8, 11000)')
     def add(ts, tracker, value, amount):
@@ -606,6 +608,12 @@ def test_readings():
     db.execute(SQL['UPDATE_READING'], ('x', 1.0, note))
     db.execute(SQL['MOVE_READING'], (1, 1, 'x', 1.0, note))
     check(db.execute('SELECT ts, text, value, amount FROM moment WHERE id = ?', (note,)).fetchone() == (9600, 'hi', '', None), 'notes are never edited as readings')
+    # A reading's own note (Meds): only readings take it.
+    db.execute(SQL['SET_READING_TEXT'], ('with food', b))
+    db.execute(SQL['SET_READING_TEXT'], ('not me', note))
+    check(db.execute('SELECT text FROM moment WHERE id IN (?, ?) ORDER BY id', (b, note)).fetchall() == [('with food',), ('hi',)],
+          'SET_READING_TEXT sets a reading\'s note and never touches a note moment')
+    db.execute(SQL['SET_READING_TEXT'], ('', b))
     check(one(db, SQL['READING_COUNT'], (3,)) == 2 and one(db, SQL['READING_COUNT'], (2,)) == 1, 'reading counts per tracker')
 
     # The hub: a record without a tracker for a row that is a reading keeps it a reading (1b).

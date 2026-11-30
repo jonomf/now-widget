@@ -1,11 +1,11 @@
 #!/usr/bin/env python3
-"""Proves the database upgrades (v1, v2, v3, v4, v5 and v6 → v7) off the phone, with python's sqlite3.
+"""Proves the database upgrades (v1, v2, v3, v4, v5, v6 and v7 → v8) off the phone, with python's sqlite3.
 
 - Builds a v1 database from the exact DDL build 6's Store.kt ran (commit 79494ee), a v2
   database from the exact DDL Phase 1 shipped (commit ab008e3), and a v3 database from the DDL
   builds 7–13 shipped (commit 9f42606), a v4 database (v3 plus entry.title, commit 70632ca) and a
   v5 database (v4 plus the mention index, commit 6a6e610) and a v6 database (v5 plus
-  entry_activity, commit cd73b45), all pasted below.
+  entry_activity, commit cd73b45) and a v7 database (v6 plus trackers, commit 40214a5), all pasted below.
 - Fills them with realistic rows.
 - Applies the upgrade SQL read straight out of core/Schema.kt (not retyped), the way
   SQLiteOpenHelper does: in one transaction that also sets user_version. Which lists run for
@@ -108,15 +108,36 @@ V6_DDL = V5_DDL + [
     "CREATE INDEX entry_activity_act ON entry_activity (activity_id)",
 ]
 
+# Version 7 as commit 40214a5 (build 25) shipped it: v6 plus Schema.kt NEW_IN_V7 and SEED_TRACKERS, verbatim.
+V7_DDL = V6_DDL + [
+    "CREATE TABLE tracker (id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL, emoji TEXT NOT NULL DEFAULT '', kind TEXT NOT NULL, options TEXT NOT NULL DEFAULT '', unit TEXT NOT NULL DEFAULT '', pos INTEGER NOT NULL DEFAULT 0, archived INTEGER NOT NULL DEFAULT 0, preset TEXT)",
+    "ALTER TABLE moment ADD COLUMN tracker_id INTEGER",
+    "ALTER TABLE moment ADD COLUMN value TEXT NOT NULL DEFAULT ''",
+    "ALTER TABLE moment ADD COLUMN amount REAL",
+    "CREATE INDEX moment_tracker ON moment (tracker_id, ts)",
+    "INSERT INTO tracker (name, emoji, kind, options, unit, pos, archived, preset) VALUES ('Bed', '🛏️', 'time', '', '', 0, 0, 'sleep-bed')",
+    "INSERT INTO tracker (name, emoji, kind, options, unit, pos, archived, preset) VALUES ('Woke', '😴', 'time', '', '', 1, 0, 'sleep-woke')",
+    "INSERT INTO tracker (name, emoji, kind, options, unit, pos, archived, preset) VALUES ('Exercise', '🏃', 'pick', '🚶 Walk' || char(10) || '🏃 Run' || char(10) || '🏋️ Gym' || char(10) || '🚴 Bike' || char(10) || '🧘 Yoga' || char(10) || 'Other', 'min', 2, 0, 'exercise')",
+]
+
 # What version 7 adds: the tracker table (seeded with three presets) and the index on moment's new column.
 NEW_V7 = ['schema:tracker', 'rows:tracker', 'schema:moment_tracker']
 
 # The presets every v7 database starts with (id, name, emoji, kind, options, unit, pos, archived, preset).
-SEEDED_TRACKERS = [
+SEEDED_V7 = [
     (1, 'Bed', '🛏️', 'time', '', '', 0, 0, 'sleep-bed'),
     (2, 'Woke', '😴', 'time', '', '', 1, 0, 'sleep-woke'),
     (3, 'Exercise', '🏃', 'pick', '🚶 Walk\n🏃 Run\n🏋️ Gym\n🚴 Bike\n🧘 Yoga\nOther', 'min', 2, 0, 'exercise'),
 ]
+
+# Version 8's presets, after those (on a fresh install, and on any upgrade from before 7).
+SEEDED_V8 = [
+    (4, 'Water', '💧', 'number', '', 'glasses', 3, 0, 'water'),
+    (5, 'Caffeine', '☕', 'pick', 'Coffee\nTea\nEspresso\nSoda\nOther', 'cups', 4, 0, 'caffeine'),
+    (6, 'Meds', '💊', 'toggle', '', '', 5, 0, 'meds'),
+    (7, 'Weight', '⚖️', 'number', '', 'lb', 6, 0, 'weight'),
+]
+SEEDED_TRACKERS = SEEDED_V7 + SEEDED_V8
 
 # Keys of dump() that v7 changes in place on an old database: moment gains three columns, and the
 # tracker seed adds a row to sqlite_sequence. check_v7_changes looks at them instead.
@@ -173,7 +194,7 @@ def upgrade_statements(old_version):
     """What Store.kt's onUpgrade runs for a database at old_version: the same gates, same order."""
     store = open(os.path.join(REPO, 'app/src/main/java/com/jono/nowwidget/Store.kt'), encoding='utf-8').read()
     gates = re.findall(r'if \(oldVersion < (\d+)\) Schema\.(\w+)\(\)\.forEach', store)
-    assert gates == [('2', 'upgradeFrom1'), ('3', 'upgradeFrom2'), ('4', 'upgradeFrom3'), ('5', 'upgradeFrom4'), ('6', 'upgradeFrom5'), ('7', 'upgradeFrom6')], 'onUpgrade in Store.kt changed: ' + str(gates)
+    assert gates == [('2', 'upgradeFrom1'), ('3', 'upgradeFrom2'), ('4', 'upgradeFrom3'), ('5', 'upgradeFrom4'), ('6', 'upgradeFrom5'), ('7', 'upgradeFrom6'), ('8', 'upgradeFrom7')], 'onUpgrade in Store.kt changed: ' + str(gates)
     out = []
     for below, fn in gates:
         if old_version < int(below):
@@ -252,7 +273,7 @@ def open_helper(db, fail_after=None):
     v = db.execute('PRAGMA user_version').fetchone()[0]
     if v == version:
         return 'nothing to do'
-    assert v in (1, 2, 3, 4, 5, 6), v
+    assert v in (1, 2, 3, 4, 5, 6, 7), v
     db.execute('BEGIN')
     try:
         stmts = upgrade_statements(v)
@@ -371,6 +392,26 @@ def make_v6(path):
     return db
 
 
+def make_v7(path):
+    """A version 7 database as build 25 left it: the v6 rows, plus readings, a hand-made tracker, a
+    deleted preset (Woke), and a hand-made "water" tracker, which version 8 must not double."""
+    if os.path.exists(path):
+        os.remove(path)
+    db = make_v6(path)
+    db.execute('BEGIN')
+    for s in V7_DDL[len(V6_DDL):]:
+        db.execute(s)
+    db.execute('COMMIT')
+    db.execute("DELETE FROM tracker WHERE preset = 'sleep-woke'")
+    db.execute("INSERT INTO tracker (name, emoji, kind, options, unit, pos, archived, preset) VALUES ('Reading', '📖', 'text', '', '', 9, 0, NULL)")
+    db.execute("INSERT INTO tracker (name, emoji, kind, options, unit, pos, archived, preset) VALUES (' WATER ', '🚰', 'toggle', '', '', 4, 1, NULL)")
+    db.execute("INSERT INTO moment (ts, kind, title, text, tracker_id, value, amount) VALUES (1731300000000, 'tracker', '', '', 3, '🚶 Walk', 30.0)")
+    db.execute("INSERT INTO moment (ts, kind, title, text, tracker_id, value, amount) VALUES (1731300060000, 'tracker', '', '', 4, 'Dune', NULL)")
+    db.execute("INSERT INTO export_state (target, local_key, remote_id, content_hash, synced_at) VALUES ('hub', 'ph-abc123:k:3', 'k:3:', 'hh', 7)")
+    db.execute('PRAGMA user_version = 7')
+    return db
+
+
 def check_v7_changes(before, after, label):
     """moment keeps every row and value, gaining three columns that say "not a reading"; the
     seed's only other mark is its own sqlite_sequence row; tracker holds exactly the presets."""
@@ -380,7 +421,7 @@ def check_v7_changes(before, after, label):
     check(len(old_m) > 0, f'{label}: the fixture had moments')
     seq_old = set(before.get('rows:sqlite_sequence', []))
     seq_new = set(after.get('rows:sqlite_sequence', []))
-    check(seq_new - seq_old == {('tracker', 3)} and seq_old <= seq_new, f'{label}: sqlite_sequence only gained the tracker seed: {seq_new - seq_old}')
+    check(seq_new - seq_old == {('tracker', len(SEEDED_TRACKERS))} and seq_old <= seq_new, f'{label}: sqlite_sequence only gained the tracker seed: {seq_new - seq_old}')
     check(after['rows:tracker'] == SEEDED_TRACKERS, f'{label}: tracker seeded with the presets: {after["rows:tracker"]}')
 
 
@@ -388,15 +429,16 @@ def check_v7_tables(db, label):
     """A reading is a moment with tracker_id, value and amount; the index serves "readings of one tracker by time"."""
     db.execute("INSERT INTO moment (ts, kind, text, tracker_id, value, amount) VALUES (5, 'tracker', '', 3, '🚶 Walk', 30.0)")
     db.execute("INSERT INTO moment (ts, kind, text, tracker_id) VALUES (6, 'tracker', '', 2)")
-    check(rows(db, "SELECT tracker_id, value, amount FROM moment WHERE kind = 'tracker' ORDER BY ts") == [(3, '🚶 Walk', 30.0), (2, '', None)],
+    check(rows(db, "SELECT tracker_id, value, amount FROM moment WHERE kind = 'tracker' AND ts < 9 ORDER BY ts") == [(3, '🚶 Walk', 30.0), (2, '', None)],
           f'{label}: readings keep their value and amount; value defaults to empty')
     plan = ' '.join(str(r) for r in rows(db, "EXPLAIN QUERY PLAN SELECT id FROM moment WHERE tracker_id = 2 AND ts >= 0 AND ts < 9"))
     check('moment_tracker' in plan, f'{label}: readings by tracker use the index: {plan}')
-    db.execute("DELETE FROM moment WHERE kind = 'tracker'")
-    db.execute("INSERT INTO tracker (name, kind) VALUES ('Water', 'number')")
-    check(rows(db, "SELECT id, emoji, options, unit, pos, archived, preset FROM tracker WHERE name = 'Water'") == [(4, '', '', '', 0, 0, None)],
+    db.execute("DELETE FROM moment WHERE kind = 'tracker' AND ts < 9")
+    nxt = db.execute('SELECT MAX(id) FROM tracker').fetchone()[0] + 1
+    db.execute("INSERT INTO tracker (name, kind) VALUES ('Mood ring', 'number')")
+    check(rows(db, "SELECT id, emoji, options, unit, pos, archived, preset FROM tracker WHERE name = 'Mood ring'") == [(nxt, '', '', '', 0, 0, None)],
           f'{label}: a new tracker gets the defaults and the next id')
-    db.execute("DELETE FROM tracker WHERE name = 'Water'")
+    db.execute("DELETE FROM tracker WHERE name = 'Mood ring'")
 
 
 def check_v6_table(db, label):
@@ -509,23 +551,25 @@ def main():
     tmp = '/tmp/now-migration-test'
     os.makedirs(tmp, exist_ok=True)
     version = schema_version()
-    check(version == 7, f'Schema.VERSION is {version}')
+    check(version == 8, f'Schema.VERSION is {version}')
     up1 = upgrade_statements(1)
     up2 = upgrade_statements(2)
     up3 = upgrade_statements(3)
     up4 = upgrade_statements(4)
     up5 = upgrade_statements(5)
     up6 = upgrade_statements(6)
-    s6 = statements('upgradeFrom6')
+    up7 = upgrade_statements(7)
+    s7 = statements('upgradeFrom7')
+    s6 = statements('upgradeFrom6') + s7
     s5 = statements('upgradeFrom5') + s6
     s4 = statements('upgradeFrom4') + s5
-    check(up6 == s6 and up5 == s5 and up4 == s4 and
+    check(up7 == s7 and up6 == s6 and up5 == s5 and up4 == s4 and
           up3 == statements('upgradeFrom3') + s4 and
           up2 == statements('upgradeFrom2') + statements('upgradeFrom3') + s4 and
           up1 == statements('upgradeFrom1') + statements('upgradeFrom2') + statements('upgradeFrom3') + s4,
-          'v1 runs all six upgrade lists in order, v2 the last five, v3 the last four, v4 the last three, v5 the last two, v6 only the last')
+          'v1 runs all seven upgrade lists in order, v2 the last six, v3 the last five, v4 the last four, v5 the last three, v6 the last two, v7 only the last')
     print(f'v1 DDL: {len(v1_ddl())} statements (build 6); v2 DDL: {len(V2_DDL)}; v3 DDL: {len(V3_DDL)}; v4 DDL: {len(V4_DDL)}; '
-          f'upgrade from v1: {len(up1)} statements; from v2: {len(up2)}; from v3: {len(up3)}; from v4: {len(up4)}; from v5: {len(up5)}; from v6: {len(up6)}')
+          f'upgrade from v1: {len(up1)} statements; from v2: {len(up2)}; from v3: {len(up3)}; from v4: {len(up4)}; from v5: {len(up5)}; from v6: {len(up6)}; from v7: {len(up7)}')
 
     # === From v1 (build 6) ===
 
@@ -586,7 +630,7 @@ def main():
     check(dump(db) == after, 'a forced second upgrade rolled back cleanly (no duplicates)')
 
     # 4. The upgraded schema equals a fresh install.
-    fresh = check_fresh_equals(db, 'v1→v7')
+    fresh = check_fresh_equals(db, 'v1→v8')
     v1 = make_v1(tmp + '/v1-auto.db')
     for t in ('activity', 'person', 'entry'):
         sql = v1.execute("SELECT sql FROM sqlite_master WHERE name=?", (t,)).fetchone()[0]
@@ -642,7 +686,7 @@ def main():
     except sqlite3.OperationalError:
         db.execute('ROLLBACK')
     check(dump(db) == after2, 'v2: a forced second upgrade rolled back cleanly')
-    fresh2 = check_fresh_equals(db, 'v2→v7')
+    fresh2 = check_fresh_equals(db, 'v2→v8')
     # The dirty flag and hash the export keeps survive, so Phase 2 doesn't rewrite what it already wrote.
     check(rows(db, "SELECT local_key, content_hash FROM export_state") == [('2025-4-9', 'abc')], 'v2: export_state kept')
     check(rows(db, "SELECT day, dirty FROM export_day ORDER BY day") == [('2025-4-8', 0), ('2025-4-9', 1)], 'v2: export_day kept')
@@ -681,10 +725,10 @@ def main():
     except sqlite3.OperationalError:
         db.execute('ROLLBACK')
     check(dump(db) == after3, 'v3: a forced second upgrade rolled back cleanly')
-    fresh3 = check_fresh_equals(db, 'v3→v7')
+    fresh3 = check_fresh_equals(db, 'v3→v8')
     check_title_column(db, 'v3→v4')
     check_title_column(fresh3, 'fresh v5')
-    check_v5_tables(db, 'v3→v7')
+    check_v5_tables(db, 'v3→v8')
     db.close()
     fresh3.close()
 
@@ -716,8 +760,8 @@ def main():
     except sqlite3.OperationalError:
         db.execute('ROLLBACK')
     check(dump(db) == after4, 'v4: a forced second upgrade rolled back cleanly')
-    fresh4 = check_fresh_equals(db, 'v4→v7')
-    check_v5_tables(db, 'v4→v7')
+    fresh4 = check_fresh_equals(db, 'v4→v8')
+    check_v5_tables(db, 'v4→v8')
     check_v5_tables(fresh4, 'fresh v7')
     db.close()
     fresh4.close()
@@ -751,8 +795,8 @@ def main():
     except sqlite3.OperationalError:
         db.execute('ROLLBACK')
     check(dump(db) == after5, 'v5: a forced second upgrade rolled back cleanly')
-    fresh5 = check_fresh_equals(db, 'v5→v7')
-    check_v6_table(db, 'v5→v7')
+    fresh5 = check_fresh_equals(db, 'v5→v8')
+    check_v6_table(db, 'v5→v8')
     check_v6_table(fresh5, 'fresh v7')
     db.close()
     fresh5.close()
@@ -785,18 +829,72 @@ def main():
     except sqlite3.OperationalError:
         db.execute('ROLLBACK')
     check(dump(db) == after6, 'v6: a forced second upgrade rolled back cleanly (no second set of presets)')
-    fresh6 = check_fresh_equals(db, 'v6→v7')
+    fresh6 = check_fresh_equals(db, 'v6→v8')
     check(rows(fresh6, 'SELECT * FROM tracker ORDER BY id') == SEEDED_TRACKERS, 'fresh v7: the same presets')
-    check_v7_tables(db, 'v6→v7')
+    check_v7_tables(db, 'v6→v8')
     check_v7_tables(fresh6, 'fresh v7')
     db.close()
     fresh6.close()
+
+    # === From v7 (trackers; build 25) ===
+
+    check_crash_safe(make_v7, 'v7', len(up7))
+    db = make_v7(tmp + '/v7.db')
+    check(rows(db, 'PRAGMA user_version') == [(7,)], 'the v7 fixture is version 7')
+    before = dump(db)
+    check(open_helper(db) == 'upgraded', 'v7 upgrade ran')
+    check(db.execute('PRAGMA user_version').fetchone()[0] == version, f'v7: user_version is {version}')
+    after = dump(db)
+    for k, v in before.items():
+        if k in ('user_version', 'rows:tracker', 'rows:sqlite_sequence'):
+            continue
+        check(after.get(k) == v, f'v7 upgrade changed {k}')
+    check(set(after) == set(before), f'v7 upgrade added no tables or indexes: {sorted(set(after) ^ set(before))}')
+    old_t, new_t = before['rows:tracker'], after['rows:tracker']
+    check(new_t[:len(old_t)] == old_t, 'v7: every tracker kept as it was (the deleted preset stays deleted)')
+    # Water is skipped (a hand-made "water" exists); the others go after the highest pos (9), with new ids.
+    check(new_t[len(old_t):] == [
+        (6, 'Caffeine', '☕', 'pick', 'Coffee\nTea\nEspresso\nSoda\nOther', 'cups', 10, 0, 'caffeine'),
+        (7, 'Meds', '💊', 'toggle', '', '', 11, 0, 'meds'),
+        (8, 'Weight', '⚖️', 'number', '', 'lb', 12, 0, 'weight'),
+    ], f'v7: the new presets, after the others, Water skipped: {new_t[len(old_t):]}')
+    check(rows(db, "SELECT COUNT(*) FROM tracker WHERE preset = 'sleep-woke'") == [(0,)], 'v7: a deleted preset is not brought back')
+    seq_old = set(before['rows:sqlite_sequence'])
+    seq_new = set(after['rows:sqlite_sequence'])
+    check(seq_new - seq_old == {('tracker', 8)}, f'v7: sqlite_sequence only moved for tracker: {seq_new - seq_old}')
+    check(after['rows:moment'] == before['rows:moment'], 'v7: readings and every moment kept')
+    after7 = dump(db)
+    check(open_helper(db) == 'nothing to do', 'v7: second open is a no-op')
+    check(dump(db) == after7, 'v7: second open changed nothing')
+    # Rows only, so a forced second run succeeds: it must add nothing (each preset is there now).
+    db.execute('BEGIN')
+    for s in up7:
+        db.execute(s)
+    db.execute('COMMIT')
+    check(dump(db) == after7, 'v7: a forced second upgrade adds no second set of presets')
+    fresh7 = check_fresh_equals(db, 'v7→v8')
+    check(rows(fresh7, 'SELECT * FROM tracker ORDER BY id') == SEEDED_TRACKERS, 'fresh v8: all seven presets, in order')
+    check_v7_tables(db, 'v7→v8')
+    db.close()
+    fresh7.close()
+
+    # A v7 database with only the three presets gets all four, at pos 3–6 (as a fresh install has them).
+    db = make_v6(tmp + '/v7-plain.db')
+    db.execute('BEGIN')
+    for s in V7_DDL[len(V6_DDL):]:
+        db.execute(s)
+    db.execute('PRAGMA user_version = 7')
+    db.execute('COMMIT')
+    check(open_helper(db) == 'upgraded', 'plain v7 upgrade ran')
+    check(rows(db, 'SELECT * FROM tracker ORDER BY id') == SEEDED_TRACKERS, f'plain v7: the same seven presets as a fresh install: {rows(db, "SELECT * FROM tracker ORDER BY id")}')
+    db.close()
 
     print(f'{len(failures)} failures' if failures else
           f'PASS: v1 → v{version} ({len(old["entry"])} entries, {len(old["person"])} people, {len(entries_with_notes)} notes → moments), '
           f'v2 → v{version} (every v2 table unchanged), v3 → v{version} (every v3 row kept, entry.title added NULL) '
           f'v4 → v{version} (every v4 table and row unchanged, the new tables), v5 → v{version} (every v5 row kept, entry_activity added) '
-          f'and v6 → v{version} (every v6 row kept, moments gain empty reading columns, trackers seeded once); '
+          f'v6 → v{version} (every v6 row kept, moments gain empty reading columns, trackers seeded once) '
+          f'and v7 → v{version} (rows only: the new presets after his own, none doubled or brought back); '
           f'all equal a fresh install; crash-safe at every step; second open is a no-op')
     sys.exit(1 if failures else 0)
 

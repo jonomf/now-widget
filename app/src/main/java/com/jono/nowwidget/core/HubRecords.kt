@@ -18,6 +18,8 @@ object HubRecords {
     const val ENTRY = 'e'
     const val MOMENT = 'n'
     const val TRACKER = 'k'
+    /** A rendered (now) note for the PC to write into the vault (see [dayNote]). */
+    const val DAY = 'd'
 
     fun kindOf(letter: Char): String = when (letter) {
         ACT -> "act"
@@ -27,6 +29,7 @@ object HubRecords {
         ENTRY -> "entry"
         MOMENT -> "moment"
         TRACKER -> "tracker"
+        DAY -> "day"
         else -> throw IllegalArgumentException("letter $letter")
     }
 
@@ -38,6 +41,7 @@ object HubRecords {
         "entry" -> ENTRY
         "moment" -> MOMENT
         "tracker" -> TRACKER
+        "day" -> DAY
         else -> null
     }
 
@@ -112,6 +116,25 @@ object HubRecords {
             "src" to src,
         )
         return if (tracker == null) base else base + mapOf("tracker" to tracker, "value" to value, "amount" to amount)
+    }
+
+    /** The id of a device's rendered note for one diary day: `ph-3f9a1c:d:2026-11-29`. */
+    fun dayId(device: String, day: String): String = "$device:$DAY:$day"
+
+    /** Exactly `YYYY-M-D` with no zero padding, as the note's file name starts. */
+    private val DAY_KEY = Regex("^[1-9]\\d{3}-([1-9]|1[0-2])-([1-9]|[12]\\d|3[01])$")
+
+    fun isDayKey(day: String): Boolean = DAY_KEY.matches(day)
+
+    /**
+     * One diary day's `YYYY-M-D (now).md`, rendered on the phone by [ObsidianDay.render], for the PC
+     * to write byte for byte: [day] the unpadded day key, [text] the whole note (UTF-8, LF line
+     * endings), [hash] [ObsidianDay.hash] of it (SHA-256 hex of the UTF-8 bytes), so the PC can
+     * check it got the text whole.
+     */
+    fun dayNote(gid: String, day: String, text: String): Map<String, Any?> {
+        require(isDayKey(day)) { "day $day" }
+        return mapOf("k" to "day", "id" to gid, "day" to day, "text" to text, "hash" to ObsidianDay.hash(text))
     }
 
     fun tombstone(gid: String, kind: String): Map<String, Any?> = mapOf("k" to kind, "id" to gid, "del" to true)

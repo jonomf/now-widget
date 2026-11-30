@@ -50,6 +50,7 @@ import com.jono.nowwidget.core.TogglRecord
 import com.jono.nowwidget.core.Exercise
 import com.jono.nowwidget.core.Reading
 import com.jono.nowwidget.core.Sleep
+import com.jono.nowwidget.core.Tallies
 import com.jono.nowwidget.core.SleepLine
 import com.jono.nowwidget.core.Tracker
 import com.jono.nowwidget.core.TrackerKind
@@ -114,6 +115,7 @@ private class Helper(private val app: Context) : SQLiteOpenHelper(app, "now.db",
         if (oldVersion < 5) Schema.upgradeFrom4().forEach { db.execSQL(it) }
         if (oldVersion < 6) Schema.upgradeFrom5().forEach { db.execSQL(it) }
         if (oldVersion < 7) Schema.upgradeFrom6().forEach { db.execSQL(it) }
+        if (oldVersion < 8) Schema.upgradeFrom7().forEach { db.execSQL(it) }
         // Notes already written gain their Sleep / Exercise lines: Store marks them once (see db()).
         if (oldVersion in 1..6) app.getSharedPreferences("now", Context.MODE_PRIVATE).edit().putBoolean(REWRITE_FLAG, true).commit()
     }
@@ -160,8 +162,14 @@ object Store {
     /** The Now hub's records (export_state) and dirty days (export_day). */
     const val HUB = "hub"
 
+    /**
+     * The rendered (now) notes sent through the hub for the PC to write (record kind `day`): dirty
+     * days (export_day) and, per day key, the gid, hash and version last sent (export_state).
+     */
+    const val HUB_NOTE = "hub-note"
+
     /** Every export target a change marks dirty: one place marks them all. */
-    private val TARGETS = listOf(OBSIDIAN, CALENDAR, TOGGL, HUB)
+    private val TARGETS = listOf(OBSIDIAN, CALENDAR, TOGGL, HUB, HUB_NOTE)
 
     /** A change reaching further than this many diary days isn't marked past it; "Write all days" covers the rest. */
     private const val MAX_DIRTY_DAYS = 62
@@ -1361,12 +1369,14 @@ object Store {
      * Logs a reading of [t] at [ts]: a tracker moment on whatever was running then (or loose).
      * Value and amount are kept only where the tracker's kind has them. Returns the moment's id.
      */
-    fun addReading(ctx: Context, t: Tracker, ts: Long, value: String, amount: Double?): Long = tx(ctx) { d ->
+    fun addReading(ctx: Context, t: Tracker, ts: Long, value: String, amount: Double?, note: String = ""): Long = tx(ctx) { d ->
         val id = d.compileStatement(StoreSql.INSERT_READING).use { st ->
             st.bindAll(ts, ts, t.id, Trackers.valueFor(t, value), Trackers.amountFor(t, amount))
             st.executeInsert()
         }
         if (id == -1L) throw SQLException("Couldn't save the reading")
+        val words = note.trim()
+        if (words.isNotEmpty()) d.execSQL(StoreSql.SET_READING_TEXT, arrayOf<Any>(words, id))
         dirtyReading(ctx, ts)
         id
     }
@@ -1381,10 +1391,12 @@ object Store {
     }
 
     /** Changes a reading's time, value or amount; it moves to whatever was running at its new time. */
-    fun updateReading(ctx: Context, m: Moment, t: Tracker?, ts: Long, value: String, amount: Double?) {
+    fun updateReading(ctx: Context, m: Moment, t: Tracker?, ts: Long, value: String, amount: Double?, note: String? = null) {
         if (m.kind != MomentKind.TRACKER) return
         val (newValue, newAmount) = Trackers.edited(t, m.value, m.amount, value, amount)
         tx(ctx) { d ->
+            // [note] null: the reading's note stays as it is.
+            if (note != null && note.trim() != m.text.trim()) d.execSQL(StoreSql.SET_READING_TEXT, arrayOf<Any>(note.trim(), m.id))
             if (ts != m.ts) {
                 d.compileStatement(StoreSql.MOVE_READING).use { st ->
                     st.bindAll(ts, ts, newValue, newAmount, m.id)
@@ -1409,6 +1421,10 @@ object Store {
         }
         return out
     }
+
+    /** The (now) note's tracker totals for the diary day starting at [dayStart] (see [Tallies]). */
+    fun dayTallies(ctx: Context, dayStart: Long, trackers: Map<Long, Tracker>): String? =
+        Tallies.line(trackers, readings(ctx, dayStart, DiaryDay.add(dayStart, 1)))
 
     /** Sleep and exercise of one diary day, worked out from entries and readings (nothing stored twice). */
     class DayHealth(val sleep: SleepLine?, val exerciseMs: Long, val exercised: Boolean)
@@ -1620,6 +1636,8 @@ object Store {
         tx(ctx) { d ->
             d.execSQL(StoreSql.MARK_WRITTEN_BUMP, arrayOf<Any>(OBSIDIAN, OBSIDIAN))
             d.execSQL(StoreSql.MARK_WRITTEN_ADD, arrayOf<Any>(OBSIDIAN, OBSIDIAN))
+            d.execSQL(StoreSql.MARK_WRITTEN_BUMP, arrayOf<Any>(HUB_NOTE, HUB_NOTE))
+            d.execSQL(StoreSql.MARK_WRITTEN_ADD, arrayOf<Any>(HUB_NOTE, HUB_NOTE))
             d.execSQL(StoreSql.CAL_MARK_WRITTEN_BUMP, arrayOf<Any>(CALENDAR, CALENDAR))
             d.execSQL(StoreSql.CAL_MARK_WRITTEN_ADD, arrayOf<Any>(CALENDAR, CALENDAR))
             d.execSQL(StoreSql.CAL_MARK_WRITTEN_BUMP, arrayOf<Any>(TOGGL, TOGGL))
@@ -2141,11 +2159,30 @@ object Store {
         }
     }
 
+    /** What was last sent for one day's rendered note: its record id, the text's hash, the version. */
+    class HubNoteRow(val day: String, val gid: String, val hash: String, val v: Long)
+
+    /** export_state, target 'hub-note': local_key the day key, remote_id the record id, content_hash, synced_at the version. */
+    fun hubNoteRow(ctx: Context, day: String): HubNoteRow? =
+        db(ctx).rawQuery("SELECT remote_id, content_hash, synced_at FROM export_state WHERE target = ? AND local_key = ?", args(HUB_NOTE, day)).use { c ->
+            if (c.moveToFirst()) HubNoteRow(day, c.getString(0), c.getString(1), c.getLong(2)) else null
+        }
+
+    fun saveHubNoteRows(ctx: Context, rows: Collection<HubNoteRow>) {
+        if (rows.isEmpty()) return
+        tx(ctx) { d ->
+            rows.forEach { r ->
+                d.execSQL(StoreSql.SAVE_HASH, arrayOf<Any>(HUB_NOTE, r.day, r.gid, r.hash, r.v))
+            }
+        }
+    }
+
     /** Forgets everything the sync knew (a different hub): the next run sends the whole log again. */
     fun forgetHub(ctx: Context) {
         tx(ctx) { d ->
             d.execSQL("DELETE FROM export_state WHERE target = ?", arrayOf<Any>(HUB))
             d.execSQL("DELETE FROM export_day WHERE target = ?", arrayOf<Any>(HUB))
+            d.execSQL("DELETE FROM export_state WHERE target = ?", arrayOf<Any>(HUB_NOTE))
         }
     }
 
@@ -2384,6 +2421,14 @@ object Prefs {
     /** Days made only of Daylio-imported check-ins are written too (off by default). */
     fun exportImported(ctx: Context): Boolean = p(ctx).getBoolean("export_imported", false)
     fun setExportImported(ctx: Context, on: Boolean) = p(ctx).edit().putBoolean("export_imported", on).apply()
+
+    /**
+     * Who writes the (now) notes: false (the default) this phone, into the vault folder; true the PC,
+     * from the rendered notes this phone sends through the hub (record kind `day`). While it's the
+     * PC, the phone never writes into the vault (it still reads it for the index).
+     */
+    fun notesByPc(ctx: Context): Boolean = p(ctx).getBoolean("notes_by_pc", false)
+    fun setNotesByPc(ctx: Context, on: Boolean) = p(ctx).edit().putBoolean("notes_by_pc", on).apply()
 
     // --- Calendar ---
 

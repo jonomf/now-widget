@@ -13,7 +13,7 @@ import com.jono.nowwidget.core.TrackerKind
 import com.jono.nowwidget.core.Trackers
 
 /** What's typed or chosen for one reading, kept outside the views so a redraw doesn't lose it. */
-class ReadingDraft(var value: String = "", var amountText: String = "")
+class ReadingDraft(var value: String = "", var amountText: String = "", var note: String = "")
 
 /**
  * The inputs for one reading of [t], in plain views: a pick's choice chips (and its amount, when it
@@ -24,18 +24,22 @@ class ReadingForm(private val ctx: Context, private val t: Tracker, private val 
     val view: LinearLayout = LinearLayout(ctx).apply { orientation = LinearLayout.VERTICAL }
 
     /** Whether there's anything to fill in at all. */
-    val hasInputs: Boolean get() = t.kind == TrackerKind.PICK || t.kind == TrackerKind.NUMBER || t.kind == TrackerKind.TEXT
+    val hasInputs: Boolean get() = t.kind == TrackerKind.PICK || t.kind == TrackerKind.NUMBER || t.kind == TrackerKind.TEXT || Trackers.hasNote(t)
 
     init {
         when (t.kind) {
             TrackerKind.PICK -> {
                 pick()
-                if (Trackers.hasAmount(t)) amount(step = 5, hint = t.unit.trim() + " (optional)")
+                if (Trackers.hasAmount(t)) amount(step = Trackers.amountStep(t), hint = t.unit.trim() + " (optional)")
             }
-            TrackerKind.NUMBER -> amount(step = 1, hint = t.unit.trim().ifEmpty { "number" })
+            TrackerKind.NUMBER -> amount(step = Trackers.amountStep(t), hint = t.unit.trim().ifEmpty { "number" })
             TrackerKind.TEXT -> text()
         }
+        if (Trackers.hasNote(t)) noteField()
     }
+
+    /** The reading's own note (a toggle's: "with food"); "" for none. */
+    fun note(): String = draft.note.trim()
 
     fun value(): String = draft.value
 
@@ -94,6 +98,22 @@ class ReadingForm(private val ctx: Context, private val t: Tracker, private val 
             setPadding(ctx.dp(8), 0, 0, 0)
         })
         view.addView(row)
+    }
+
+    private fun noteField() {
+        view.addView(EditText(ctx).apply {
+            hint = "Note (optional)"
+            setSingleLine(true)
+            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_CAP_SENTENCES
+            setText(draft.note)
+            addTextChangedListener(object : TextWatcher {
+                override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
+                override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {}
+                override fun afterTextChanged(s: Editable?) {
+                    draft.note = s?.toString() ?: ""
+                }
+            })
+        })
     }
 
     private fun text() {

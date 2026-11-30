@@ -124,4 +124,78 @@ class HubRecordsTest {
         assertEquals(HubRecords.hash(r), HubRecords.hash(HubRecords.tracker("ph-1:k:3", t.copy())))
         assertNotEquals(HubRecords.hash(r), HubRecords.hash(HubRecords.tracker("ph-1:k:3", t.copy(archived = true))))
     }
+
+    @Test
+    fun aDayNoteIsItsOwnKindWithTheTextAndItsHash() {
+        assertEquals("day", HubRecords.kindOf(HubRecords.DAY))
+        assertEquals(HubRecords.DAY, HubRecords.letterOf("day"))
+        val letters = listOf(HubRecords.ACT, HubRecords.LINK, HubRecords.MOOD, HubRecords.TAG, HubRecords.ENTRY, HubRecords.MOMENT, HubRecords.TRACKER, HubRecords.DAY)
+        assertEquals("every letter is different", letters.size, letters.toSet().size)
+        val gid = HubRecords.dayId("ph-3f9a1c", "2026-11-9")
+        assertEquals("ph-3f9a1c:d:2026-11-9", gid)
+        val text = "#log-now\nAt [[The Loft]] w [[Sam]]\n\n- 9a–10:40a 🎨 Hobby \"x\"\n\t- 9:15a ☕ Caffeine · Coffee\n"
+        val rec = HubRecords.dayNote(gid, "2026-11-9", text)
+        assertEquals(setOf("k", "id", "day", "text", "hash"), rec.keys)
+        assertEquals("day", rec["k"])
+        assertEquals(ObsidianDay.hash(text), rec["hash"])
+        assertEquals(64, (rec["hash"] as String).length)
+        // The text survives the JSON exactly (tabs, quotes, emoji, the final newline), so the PC can write the same bytes.
+        @Suppress("UNCHECKED_CAST")
+        val back = Json.parse(HubJson.write(rec + mapOf("v" to 5L, "dev" to "ph-3f9a1c"))) as Map<String, Any?>
+        assertEquals(text, HubRecords.str(back, "text"))
+        assertEquals(ObsidianDay.hash(HubRecords.str(back, "text")!!), HubRecords.str(back, "hash"))
+        assertEquals("2026-11-9", HubRecords.str(back, "day"))
+        assertEquals(
+            "{\"day\":\"2026-11-9\",\"hash\":\"" + ObsidianDay.hash("#log-now\n") + "\",\"id\":\"ph-1:d:2026-11-9\",\"k\":\"day\",\"text\":\"#log-now\\n\"}",
+            HubJson.write(HubRecords.dayNote("ph-1:d:2026-11-9", "2026-11-9", "#log-now\n")),
+        )
+    }
+
+    @Test
+    fun onlyUnpaddedDayKeysMakeADayNote() {
+        listOf("2026-11-9", "2026-1-31", "2025-12-1").forEach { assertTrue(it, HubRecords.isDayKey(it)) }
+        listOf("2026-11-09", "2026-13-1", "2026-0-1", "2026-1-0", "2026-1-32", "26-1-1", "2026-1-1 (now)", "../2026-1-1", "").forEach {
+            assertFalse(it, HubRecords.isDayKey(it))
+        }
+        try {
+            HubRecords.dayNote("ph-1:d:x", "2026-01-01", "#log-now\n")
+            throw AssertionError("a padded day must be refused")
+        } catch (e: IllegalArgumentException) {
+            // refused
+        }
+    }
+
+    /**
+     * The exact text and hash every existing kind's record had before the day-note kind was added:
+     * if any of these change, every installed phone would send its whole log again.
+     */
+    @Test
+    fun existingKindsAreByteForByteWhatTheyWere() {
+        val act = HubRecords.act("ph-1:a:2", Act(2, "Work", "💼", -10777105, 4, true, "Work", false))
+        val link = HubRecords.link("ph-1:l:3", Link(3, "The Loft", LinkKind.PLACE, "", 2, false, pinned = true))
+        val mood = HubRecords.mood("ph-1:m:1", Mood(1, "rad", 1, "😄", 0, false))
+        val tag = HubRecords.tag("ph-1:t:4", FeelingTag(4, "calm", "🍃", 1, false))
+        val tracker = HubRecords.tracker("ph-1:k:3", Tracker(3, "Exercise", "🏃", TrackerKind.PICK, listOf("🚶 Walk", "Other"), "min", 2, false, TrackerPreset.EXERCISE))
+        val entry = HubRecords.entry("ph-1:e:9", 1000L, "ph-1:a:2", listOf("ph-1:l:3"), null, "fixing the bike", listOf("ph-1:a:5"))
+        val moment = HubRecords.moment("ph-1:n:7", 5L, "feeling", "", "hi", "ph-1:m:1", "ph-1:e:9", listOf("ph-1:t:4"), listOf("link" to "ph-1:l:3"), null)
+        val reading = HubRecords.moment("ph-1:n:8", 9L, "tracker", "", "", null, "ph-1:e:9", emptyList(), emptyList(), null,
+            tracker = "ph-1:k:3", value = "🚶 Walk", amount = 30.0)
+        val got = listOf(act, link, mood, tag, tracker, entry, moment, reading).map { HubJson.write(it) + " " + HubRecords.hash(it) }
+        GOLDEN.zip(got).forEachIndexed { i, (want, have) -> assertEquals("record $i", want, have) }
+        assertEquals(GOLDEN.size, got.size)
+    }
+
+    private companion object {
+        // Made by the code before the day-note kind (commit 40214a5), not by this build.
+        val GOLDEN = listOf<String>(
+            "{\"archived\":false,\"color\":-10777105,\"emoji\":\"💼\",\"group\":\"Work\",\"id\":\"ph-1:a:2\",\"k\":\"act\",\"name\":\"Work\",\"pos\":4,\"show\":true} b7c6249d79478e50d274faa679bb35f1",
+            "{\"archived\":false,\"emoji\":\"\",\"id\":\"ph-1:l:3\",\"k\":\"link\",\"kind\":\"place\",\"pinned\":true,\"pos\":2,\"title\":\"The Loft\"} ba1608f8cacc9d218564027834ad9f46",
+            "{\"archived\":false,\"emoji\":\"😄\",\"id\":\"ph-1:m:1\",\"k\":\"mood\",\"level\":1,\"name\":\"rad\",\"pos\":0} 5d8e40d87d75984b2b41afc6f2089b3d",
+            "{\"archived\":false,\"emoji\":\"🍃\",\"id\":\"ph-1:t:4\",\"k\":\"tag\",\"name\":\"calm\",\"pos\":1} e8690d2395e8998a06864a3ea53f8cfd",
+            "{\"archived\":false,\"emoji\":\"🏃\",\"id\":\"ph-1:k:3\",\"k\":\"tracker\",\"kind\":\"pick\",\"name\":\"Exercise\",\"options\":\"🚶 Walk\\nOther\",\"pos\":2,\"preset\":\"exercise\",\"unit\":\"min\"} 26c9d55ee57dcedc2e5d9d3d3aa1263b",
+            "{\"act\":\"ph-1:a:2\",\"ctx\":null,\"extras\":[\"ph-1:a:5\"],\"id\":\"ph-1:e:9\",\"k\":\"entry\",\"links\":[\"ph-1:l:3\"],\"start\":1000,\"title\":\"fixing the bike\"} a56cbdd30a67a1dea3282834f9ef229b",
+            "{\"entry\":\"ph-1:e:9\",\"id\":\"ph-1:n:7\",\"k\":\"moment\",\"kind\":\"feeling\",\"mood\":\"ph-1:m:1\",\"refs\":[[\"link\",\"ph-1:l:3\"]],\"src\":null,\"tags\":[\"ph-1:t:4\"],\"text\":\"hi\",\"title\":\"\",\"ts\":5} 28c8d66d9fcb140982ce7e2fc89460b0",
+            "{\"amount\":30,\"entry\":\"ph-1:e:9\",\"id\":\"ph-1:n:8\",\"k\":\"moment\",\"kind\":\"tracker\",\"mood\":null,\"refs\":[],\"src\":null,\"tags\":[],\"text\":\"\",\"title\":\"\",\"tracker\":\"ph-1:k:3\",\"ts\":9,\"value\":\"🚶 Walk\"} f711df94245b705f9faff8d18e3619e8",
+        )
+    }
 }

@@ -187,4 +187,54 @@ class TrackersTest {
         assertEquals("1 of 1 day", Exercise.daysText(1, 1))
         assertEquals("12 of 30 days · 2.8 a week", Exercise.daysText(12, 30))
     }
+
+    private val water = Tracker(10, "Water", "💧", TrackerKind.NUMBER, emptyList(), "glasses", 3, false, TrackerPreset.WATER)
+    private val caffeine = Tracker(11, "Caffeine", "☕", TrackerKind.PICK, listOf("Coffee", "Tea", "Espresso", "Soda", "Other"), "cups", 4, false, TrackerPreset.CAFFEINE)
+    private val medsPreset = Tracker(12, "Meds", "💊", TrackerKind.TOGGLE, emptyList(), "", 5, false, TrackerPreset.MEDS)
+    private val weightPreset = Tracker(13, "Weight", "⚖️", TrackerKind.NUMBER, emptyList(), "lb", 6, false, TrackerPreset.WEIGHT)
+    private val all = listOf(exercise, woke, weight, meds, water, caffeine, medsPreset, weightPreset).associateBy { it.id }
+
+    private fun r(id: Long, ts: Long, t: Tracker, value: String = "", amount: Double? = null) = Reading(id, ts, t.id, value, amount)
+
+    @Test
+    fun waterIsOneTapAndOthersOpenTheEditor() {
+        assertEquals(1.0, Trackers.quickAmount(water)!!, 0.0)
+        assertNull("weight never logs a guess", Trackers.quickAmount(weightPreset))
+        assertNull(Trackers.quickAmount(weight))
+        assertNull("a pick isn't a number", Trackers.quickAmount(caffeine))
+        assertNull("only a number", Trackers.quickAmount(water.copy(kind = TrackerKind.TOGGLE)))
+        assertEquals("cups step by one", 1, Trackers.amountStep(caffeine))
+        assertEquals("minutes step by five", 5, Trackers.amountStep(exercise))
+        assertEquals(1, Trackers.amountStep(water))
+        assertTrue("a toggle can carry a note", Trackers.hasNote(medsPreset))
+        assertFalse(Trackers.hasNote(water))
+        assertEquals("💧 Water · 1 glasses", Trackers.label(water, "", 1.0))
+        assertEquals("☕ Caffeine · Coffee · 2 cups", Trackers.label(caffeine, "Coffee", 2.0))
+        assertEquals("☕ Caffeine · Tea", Trackers.label(caffeine, "Tea", null))
+        assertEquals("1", Trackers.valueFor(medsPreset, ""))
+    }
+
+    @Test
+    fun dayTotalsCountWaterAndCaffeineShowMedsAndTheLastWeight() {
+        val day = listOf(
+            r(1, 100, water, amount = 1.0), r(2, 200, water, amount = 1.0), r(3, 300, water, amount = 3.0),
+            r(4, 150, caffeine, "Coffee"), r(5, 250, caffeine, "Tea", 2.0),
+            r(6, 120, medsPreset, "1"), r(7, 400, medsPreset, "1"),
+            r(8, 500, weightPreset, amount = 172.4), r(9, 90, weightPreset, amount = 175.0),
+            r(10, 50, exercise, "🚶 Walk", 30.0), r(11, 60, weight, amount = 80.0),
+        )
+        assertEquals("Water 5 · Caffeine 3 · Meds ✓ · Weight 172.4 lb", Tallies.line(all, day))
+        // Order of the readings doesn't matter; the weight is the latest by time.
+        assertEquals("Water 5 · Caffeine 3 · Meds ✓ · Weight 172.4 lb", Tallies.line(all, day.reversed()))
+        assertNull("nothing from the presets: no line", Tallies.line(all, listOf(r(10, 50, exercise, "🚶 Walk", 30.0))))
+        assertNull(Tallies.line(all, emptyList()))
+        assertEquals("only what was logged", "Meds ✓", Tallies.line(all, listOf(r(6, 120, medsPreset, "1"))))
+        assertEquals("a rename keeps the rule and shows the new name", "H2O 2",
+            Tallies.line(all + (10L to water.copy(name = "H2O")), listOf(r(1, 1, water, amount = 2.0))))
+        assertEquals("caffeine: each drink is one, unless it says how many", "Caffeine 1.5",
+            Tallies.line(all, listOf(r(4, 1, caffeine, "Coffee", 0.5), r(5, 2, caffeine, "Tea"))))
+        assertNull("a correction back to zero says nothing", Tallies.line(all, listOf(r(1, 1, water, amount = 1.0), r(2, 2, water, amount = -1.0))))
+        assertEquals("a weight with the same time: the later reading", "Weight 170 lb",
+            Tallies.line(all, listOf(r(20, 5, weightPreset, amount = 171.0), r(21, 5, weightPreset, amount = 170.0))))
+    }
 }

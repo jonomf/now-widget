@@ -600,7 +600,7 @@ class TimelineActivity : Activity() {
                 timeButton.text = "At " + Fmt.time(this, ts)
             }
         }
-        val draft = ReadingDraft(m.value, m.amount?.let { Trackers.number(it) } ?: "")
+        val draft = ReadingDraft(m.value, m.amount?.let { Trackers.number(it) } ?: "", m.text)
         val form = t?.let { ReadingForm(this, it, draft) }
         val box = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
@@ -619,7 +619,10 @@ class TimelineActivity : Activity() {
                 if (form != null && !form.valid()) {
                     Toast.makeText(this, "Not saved: it needs a choice or a value", Toast.LENGTH_SHORT).show()
                 } else {
-                    Store.updateReading(this, m, t, ts, form?.value() ?: m.value, if (form != null) form.amount() else m.amount)
+                    Store.updateReading(
+                        this, m, t, ts, form?.value() ?: m.value, if (form != null) form.amount() else m.amount,
+                        note = if (t != null && Trackers.hasNote(t)) form?.note() else null,
+                    )
                     changed()
                 }
             }

@@ -171,6 +171,9 @@ object StoreSql {
     /** A reading moved to another time: ts (twice), value, amount, id. It goes onto whatever was running then. */
     const val MOVE_READING = "UPDATE moment SET ts = ?, entry_id = (SELECT CASE WHEN activity_id = 0 THEN NULL ELSE id END FROM entry WHERE start_ms <= ? ORDER BY start_ms DESC, id DESC LIMIT 1), value = ?, amount = ? WHERE id = ? AND kind = 'tracker'"
 
+    /** A reading's own note ("💊 Meds — with food"): the moment's text (text, id). */
+    const val SET_READING_TEXT = "UPDATE moment SET text = ? WHERE id = ? AND kind = 'tracker'"
+
     /** How many readings a tracker has (its kind is locked once it has any). */
     const val READING_COUNT = "SELECT COUNT(*) FROM moment WHERE tracker_id = ?"
 

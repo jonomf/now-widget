@@ -324,6 +324,9 @@ object HubSync {
                 }
         }
 
+        // ...and, when the PC writes the (now) notes, each dirty day's rendered note whose text changed.
+        val notes = dayNotes(ctx, dev, out)
+
         // 2. Send it, a batch at a time, taking in what's new from the hub as we go.
         var cursor = HubPrefs.cursor(ctx)
         val incoming = ArrayList<Map<String, Any?>>()
@@ -333,12 +336,17 @@ object HubSync {
         do {
             val batch = out.subList(sent, minOf(sent + BATCH, out.size))
             val now = System.currentTimeMillis()
-            val versions = batch.map { maxOf(now, (ids.rows[it.gid]?.v ?: 0L) + 1) }
+            val versions = batch.map { o ->
+                val had = if (o.letter == HubRecords.DAY) notes.versions[o.gid] else ids.rows[o.gid]?.v
+                maxOf(now, (had ?: 0L) + 1)
+            }
             val push = batch.mapIndexed { i, o -> o.rec + mapOf("v" to versions[i], "dev" to dev) }
             val res = HubClient.post(url, HubJson.write(mapOf("key" to key, "dev" to dev, "push" to push, "since" to cursor, "limit" to 500L)))
-            val saved = batch.mapIndexed { i, o -> Store.HubRow(o.gid, o.letter, o.localId, o.day, o.hash, versions[i]) }
+            val saved = batch.mapIndexedNotNull { i, o -> if (o.letter == HubRecords.DAY) null else Store.HubRow(o.gid, o.letter, o.localId, o.day, o.hash, versions[i]) }
             Store.saveHubRows(ctx, saved)
             saved.forEach { ids.remember(it) }
+            // A day note's record: the hash of the text sent, in target 'hub-note' (never in 'hub').
+            Store.saveHubNoteRows(ctx, batch.mapIndexedNotNull { i, o -> if (o.letter == HubRecords.DAY) Store.HubNoteRow(o.day, o.gid, o.hash, versions[i]) else null })
             sent += batch.size
             (res["changes"] as? List<*>)?.forEach { c -> @Suppress("UNCHECKED_CAST") (c as? Map<String, Any?>)?.let { incoming.add(it) } }
             cursor = HubRecords.long(res, "seq") ?: cursor
@@ -351,11 +359,16 @@ object HubSync {
         HubPrefs.setCursor(ctx, cursor)
 
         // 4. The days that were sent in full are clean (unless marked again meanwhile).
-        if (sent >= out.size) dirty.forEach { (k, g) -> Store.clearDirtyIf(ctx, k, g, Store.HUB) }
+        if (sent >= out.size) {
+            dirty.forEach { (k, g) -> Store.clearDirtyIf(ctx, k, g, Store.HUB) }
+            notes.dirty.forEach { (k, g) -> if (k !in notes.failed) Store.clearDirtyIf(ctx, k, g, Store.HUB_NOTE) }
+        }
 
         val parts = ArrayList<String>()
         parts.add(if (sent == 0) "nothing to send" else "sent $sent")
         parts.add(if (applied == 0) "nothing new from other devices" else "took in $applied from other devices")
+        if (notes.sent > 0) parts.add("${notes.sent} (now) note" + (if (notes.sent == 1) "" else "s") + " for the PC")
+        if (notes.failed.isNotEmpty()) parts.add("(now) notes not sent: " + notes.problems.take(3).joinToString("; "))
         if (skipped > 0) parts.add("$skipped not taken in (made on another install, or they point at something this phone doesn't have)")
         if (sent < out.size || more) parts.add("more to do next time")
         HubPrefs.setResult(ctx, System.currentTimeMillis(), parts.joinToString(", "))
@@ -367,6 +380,73 @@ object HubSync {
             Store.dirtyDays(ctx, Store.HUB).isNotEmpty() -> DEBOUNCE_MS
             else -> 0L
         }
+    }
+
+    /** What [dayNotes] found: the dirty days it looked at, the ones that failed, and the versions last sent. */
+    private class Notes(
+        val dirty: Map<String, Int>,
+        val failed: Set<String>,
+        val problems: List<String>,
+        val versions: Map<String, Long>,
+        val sent: Int,
+    )
+
+    /** A record whose JSON is longer than this would be cut by the hub (a sheet cell holds 50,000 characters). */
+    private const val MAX_NOTE_JSON = 45_000
+
+    /**
+     * The PC writes the (now) notes (Settings → Obsidian): every dirty day of target 'hub-note' is
+     * rendered by the same code that writes them on the phone ([ObsidianExport.renderDay]), and its
+     * note goes into [out] as a `day` record when the text's hash differs from the last one sent.
+     * A day never sent whose text is exactly what this phone last wrote into the vault itself is
+     * only remembered, not sent: the file is already there (or on its way through Obsidian Sync).
+     * While the phone writes them, nothing is sent and the days stay marked for later.
+     */
+    private fun dayNotes(ctx: Context, dev: String, out: ArrayList<Out>): Notes {
+        if (!Prefs.notesByPc(ctx)) return Notes(emptyMap(), emptySet(), emptyList(), emptyMap(), 0)
+        val dirty = Store.dirtyDays(ctx, Store.HUB_NOTE)
+        val failed = HashSet<String>()
+        val problems = ArrayList<String>()
+        val versions = HashMap<String, Long>()
+        val settled = ArrayList<Store.HubNoteRow>()
+        var sent = 0
+        if (dirty.isEmpty()) return Notes(dirty, failed, problems, versions, 0)
+        val lk = ObsidianExport.Lookups(ctx)
+        val now = System.currentTimeMillis()
+        for (key in dirty.keys) {
+            val ymd = ObsidianExport.parseKey(key)
+            val dayStart = ymd?.let { DiaryDay.startOf(it.first, it.second, it.third) }
+            // Not a day (or one still to come): nothing to send; the mark is cleared.
+            if (dayStart == null || dayStart > now || !HubRecords.isDayKey(key)) continue
+            try {
+                val row = Store.hubNoteRow(ctx, key)
+                val written = Store.exportHash(ctx, key)?.takeIf { it.isNotEmpty() }
+                val text = ObsidianExport.renderDay(ctx, lk, dayStart, now, everWritten = row != null || written != null) ?: continue
+                val hash = ObsidianDay.hash(text)
+                if (row?.hash == hash) continue
+                val gid = row?.gid ?: HubRecords.dayId(dev, key)
+                if (row == null && written == hash) {
+                    settled.add(Store.HubNoteRow(key, gid, hash, 0L))
+                    continue
+                }
+                val rec = HubRecords.dayNote(gid, key, text)
+                if (HubJson.write(rec).length > MAX_NOTE_JSON) {
+                    failed.add(key)
+                    problems.add("$key is too long for the hub")
+                    continue
+                }
+                row?.let { versions[gid] = it.v }
+                out.add(Out(gid, HubRecords.DAY, 0L, key, rec, hash, false))
+                sent++
+            } catch (e: SecurityException) {
+                throw e
+            } catch (e: Exception) {
+                failed.add(key)
+                problems.add("$key: " + (e.message ?: e.javaClass.simpleName))
+            }
+        }
+        Store.saveHubNoteRows(ctx, settled)
+        return Notes(dirty, failed, problems, versions, sent)
     }
 
     /** Applies the newest version of each record from other devices. Returns (applied, skipped). */
@@ -384,6 +464,8 @@ object HubSync {
         for (r in newest.values.sortedBy { order.indexOf(HubRecords.str(it, "k")).let { i -> if (i < 0) 99 else i } }) {
             val gid = HubRecords.str(r, "id") ?: continue
             val letter = HubRecords.letterOf(HubRecords.str(r, "k") ?: "") ?: continue
+            // A rendered (now) note is for the PC to write; another install's is left alone (not counted).
+            if (letter == HubRecords.DAY) continue
             val v = HubRecords.long(r, "v") ?: 0L
             val have = ids.rows[gid]
             // What this phone has is as new or newer (it was sent or taken in already).

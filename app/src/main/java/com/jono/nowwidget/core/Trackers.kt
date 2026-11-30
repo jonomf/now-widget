@@ -35,6 +35,14 @@ object TrackerPreset {
     const val BED = "sleep-bed"
     const val WOKE = "sleep-woke"
     const val EXERCISE = "exercise"
+    /** Glasses of water: a number, one tap on the panel adds 1. */
+    const val WATER = "water"
+    /** Coffee, tea…: a pick with optional cups. */
+    const val CAFFEINE = "caffeine"
+    /** Tap when taken; an optional note. No medication names are seeded. */
+    const val MEDS = "meds"
+    /** A number in lb; the day shows its last reading. */
+    const val WEIGHT = "weight"
 }
 
 data class Tracker(
@@ -91,6 +99,21 @@ object Trackers {
 
     /** "30 min", "72.5 kg", "8". */
     fun amountText(amount: Double, unit: String): String = if (unit.isBlank()) number(amount) else number(amount) + " " + unit.trim()
+
+    /**
+     * What one tap on the panel's chip logs for a number tracker, with no editor: 1 for the Water
+     * preset ("+1 glass"); null for the others (they open the editor; holding the chip always does).
+     */
+    fun quickAmount(t: Tracker): Double? = if (t.kind == TrackerKind.NUMBER && t.preset == TrackerPreset.WATER) 1.0 else null
+
+    /** The − / ＋ step of an amount: 5 for minutes (Exercise), 1 for anything else (cups, glasses, lb). */
+    fun amountStep(t: Tracker): Int {
+        val u = t.unit.trim().lowercase(Locale.ROOT)
+        return if (t.kind == TrackerKind.PICK && (u == "min" || u == "mins" || u == "minutes")) 5 else 1
+    }
+
+    /** Whether a reading of [t] can carry a short note of its own (a toggle: "💊 Meds — with food"). */
+    fun hasNote(t: Tracker): Boolean = t.kind == TrackerKind.TOGGLE
 
     /** One step of a number's − / ＋ buttons. */
     fun step(amount: Double?, by: Int, min: Double? = null): Double {
@@ -181,6 +204,39 @@ object Trackers {
         c.set(Calendar.MILLISECOND, 0)
         if (c.timeInMillis > now) c.add(Calendar.DAY_OF_MONTH, -1)
         return c.timeInMillis
+    }
+}
+
+/**
+ * The (now) note's tracker totals for one diary day, from the built-in presets (found by their
+ * mark, so a rename keeps working; the line uses the current names):
+ * - Water and Caffeine: counts, each reading adding its amount or 1 ("Water 6 · Caffeine 2")
+ * - Meds: "Meds ✓" when any was logged
+ * - Weight: the day's last reading ("Weight 172.4 lb")
+ * Other trackers aren't totalled. Null when there's nothing to say.
+ */
+object Tallies {
+    private val ORDER = listOf(TrackerPreset.WATER, TrackerPreset.CAFFEINE, TrackerPreset.MEDS, TrackerPreset.WEIGHT)
+
+    /** [readings]: the day's readings (any order); [trackers]: every tracker by id, removed ones too. */
+    fun line(trackers: Map<Long, Tracker>, readings: List<Reading>): String? {
+        val parts = ArrayList<String>()
+        for (preset in ORDER) {
+            val t = trackers.values.filter { it.preset == preset }.minByOrNull { it.id } ?: continue
+            val rs = readings.filter { it.trackerId == t.id }.sortedWith(compareBy({ it.ts }, { it.momentId }))
+            if (rs.isEmpty()) continue
+            val name = t.name.replace('\r', ' ').replace('\n', ' ').trim()
+            if (name.isEmpty()) continue
+            when (preset) {
+                TrackerPreset.WATER, TrackerPreset.CAFFEINE -> {
+                    val n = rs.sumOf { it.amount ?: 1.0 }
+                    if (n > 0.0) parts.add(name + " " + Trackers.number(n))
+                }
+                TrackerPreset.MEDS -> parts.add("$name ✓")
+                TrackerPreset.WEIGHT -> rs.lastOrNull { it.amount != null }?.amount?.let { parts.add(name + " " + Trackers.amountText(it, t.unit)) }
+            }
+        }
+        return if (parts.isEmpty()) null else parts.joinToString(" · ")
     }
 }
 
