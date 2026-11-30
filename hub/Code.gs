@@ -60,7 +60,7 @@ function doPost(e) {
       }
     }
     const seq = since + Math.max(0, n);
-    return reply({ ok: true, seq: seq, last: last, more: seq < last, changes: changes });
+    return reply({ ok: true, seq: seq, last: last, more: seq < last, changes: changes, sheetUrl: SpreadsheetApp.getActiveSpreadsheet().getUrl() });
   } finally {
     lock.releaseLock();
   }

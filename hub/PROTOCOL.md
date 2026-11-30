@@ -76,8 +76,12 @@ The hub appends the pushed records to the `log` sheet (one row each; a row's num
 then answers with the rows after `since`:
 
 ```json
-{ "ok": true, "seq": 245, "last": 245, "more": false, "changes": [ records…, each with "seq" ] }
+{ "ok": true, "seq": 245, "last": 245, "more": false, "changes": [ records…, each with "seq" ],
+  "sheetUrl": "https://docs.google.com/spreadsheets/d/…" }
 ```
+
+`sheetUrl` is the hub's own Google Sheet, so a device can link to it (hubs deployed before it was
+added leave it out; the Windows widget then takes a pasted link).
 
 Store `seq` as the next `since`; ask again while `more` is true. Changes include your own pushes:
 skip records whose `dev` is yours. A wrong key answers `{ "ok": false, "error": "wrong key" }`.
