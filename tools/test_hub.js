@@ -369,9 +369,13 @@ test('setup after compactions with the log gone makes a fresh log and moves the 
   const ph = new Device(w, 'ph-a');
   ph.edit('a', { s: 1 }); ph.sync(); ph.edit('a', { s: 2 }); ph.sync();
   w.ctx.compact();
-  w.ctx.SpreadsheetApp.getActiveSpreadsheet().deleteSheet(w.log());
+  const ss = w.ctx.SpreadsheetApp.getActiveSpreadsheet();
+  ss.insertSheet('Notes');
+  ss.deleteSheet(w.log());
   w.ctx.setup();
   assert.ok(w.log());
+  assert.strictEqual(w.sheets[0].name, 'log', 'the new log is the first sheet: ' + w.sheets.map(s => s.name).join(', '));
+  assert.strictEqual(w.log().frozen, 1);
   assert.strictEqual(w.props.get('EPOCH'), '2');
 });
 

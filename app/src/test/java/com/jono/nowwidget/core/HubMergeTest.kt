@@ -135,4 +135,36 @@ class HubMergeTest {
         assertEquals(work, HubMerge.act(work, rec + mapOf("v" to 1L, "dev" to "pc-1"))!!.row)
         assertEquals(work.copy(id = 0), HubMerge.act(null, rec)!!.row)
     }
+
+    @Test
+    fun onlyThisInstallsOwnAndThePcsAreTakenIn() {
+        assertTrue(HubMerge.takes("ph-3f9a1c", "ph-3f9a1c:a:4"))
+        assertTrue(HubMerge.takes("ph-3f9a1c", "pc-1a2b3c:a:5f2e"))
+        assertFalse("an old phone install's history", HubMerge.takes("ph-3f9a1c", "ph-000000:a:4"))
+        assertFalse("a prefix isn't enough", HubMerge.takes("ph-3f9a1c", "ph-3f9a1cx:a:4"))
+        assertEquals(HubMerge.NewRow.Skip, HubMerge.newRow("ph-3f9a1c", "ph-000000:a:4", null, false))
+    }
+
+    @Test
+    fun aPcRecordByAnExistingNameSharesThatRow() {
+        val dev = "ph-3f9a1c"
+        assertEquals(HubMerge.NewRow.Create, HubMerge.newRow(dev, "pc-1:a:x", null, false))
+        assertEquals("an unclaimed row becomes the PC record's", HubMerge.NewRow.Use(7, alias = false), HubMerge.newRow(dev, "pc-1:l:x", 7, false))
+        assertEquals("a named one is shared", HubMerge.NewRow.Use(7, alias = true), HubMerge.newRow(dev, "pc-1:a:x", 7, true))
+        assertEquals(HubMerge.NewRow.Skip, HubMerge.newRow(dev, "$dev:a:99", 7, true))
+    }
+
+    @Test
+    fun anAliasNeverTakesARowsName() {
+        val c = HubMerge.claims(listOf(
+            HubMerge.Claim("pc-1:a:z", "a:7", alias = true),
+            HubMerge.Claim("ph-3f9a1c:a:7", "a:7", alias = false),
+            HubMerge.Claim("pc-1:a:b", "a:8", alias = true),
+            HubMerge.Claim("pc-1:a:a", "a:8", alias = true),
+            HubMerge.Claim("pc-1:k:q", "k:2", alias = false),
+        ))
+        assertEquals("ph-3f9a1c:a:7", c["a:7"])
+        assertEquals("only aliases: the first by id, every time", "pc-1:a:a", c["a:8"])
+        assertEquals("pc-1:k:q", c["k:2"])
+    }
 }

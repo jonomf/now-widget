@@ -146,6 +146,52 @@ object HubMerge {
     fun same(local: Map<String, Any?>, incoming: Map<String, Any?>): Boolean =
         HubRecords.hash(local) == HubRecords.hash(incoming.filterKeys { it in local.keys })
 
+    /**
+     * Whose activities, links and trackers are taken in: this install's own (edited elsewhere) and the
+     * PC's. Another phone install's (an old install's history still in the hub) are left out, so
+     * they never come back as duplicates.
+     */
+    fun takes(device: String, gid: String): Boolean = gid.startsWith("$device:") || gid.startsWith("pc-")
+
+    /** What a record of a row the phone doesn't have yet does. */
+    sealed class NewRow {
+        /** Not taken in. */
+        object Skip : NewRow()
+        /** A new local row. */
+        object Create : NewRow()
+        /**
+         * The phone's row [id] by the same name: an unclaimed one becomes this record's ([alias] false);
+         * one another record already names is shared ([alias] true): the PC's entries and readings that
+         * use this record then apply to it, and the phone keeps sending the row under its first id.
+         */
+        data class Use(val id: Long, val alias: Boolean) : NewRow()
+    }
+
+    fun newRow(device: String, gid: String, sameName: Long?, claimed: Boolean): NewRow = when {
+        !takes(device, gid) -> NewRow.Skip
+        sameName == null -> NewRow.Create
+        !claimed -> NewRow.Use(sameName, alias = false)
+        gid.startsWith("pc-") -> NewRow.Use(sameName, alias = true)
+        else -> NewRow.Skip
+    }
+
+    /** The day field of a sync row that only shares another record's local row ([NewRow.Use] alias). */
+    const val ALIAS = "alias"
+
+    /** One sync row as [claims] needs it: its gid, its local key ("a:12") and whether it's an alias. */
+    data class Claim(val gid: String, val key: String, val alias: Boolean)
+
+    /**
+     * Which gid names each local row when the phone sends it: the rows that aren't aliases as they
+     * come (as before), then an alias only for a row nothing else names.
+     */
+    fun claims(rows: Iterable<Claim>): Map<String, String> {
+        val out = HashMap<String, String>()
+        rows.filter { !it.alias }.forEach { out[it.key] = it.gid }
+        rows.filter { it.alias }.sortedBy { it.gid }.forEach { out.putIfAbsent(it.key, it.gid) }
+        return out
+    }
+
     /** A link with this title (any case) and kind that no hub record names yet: the one a new record is. */
     fun unclaimed(links: List<Link>, title: String, kind: String, claimed: (Long) -> Boolean): Link? =
         links.filter { it.kind == kind && it.title.trim().lowercase(Locale.ROOT) == title.trim().lowercase(Locale.ROOT) && !claimed(it.id) }

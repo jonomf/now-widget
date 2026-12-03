@@ -116,7 +116,8 @@ function setup() {
   if (!ss.getSheetByName(SHEET) && ss.getSheetByName(TEMP)) {
     Logger.log('A compaction was interrupted: run compact to finish it.');
   } else if (!ss.getSheetByName(SHEET)) {
-    makeLogSheet(ss, null);
+    // First, where devices and readers of the sheet expect it.
+    makeLogSheet(ss, 0);
     // A new, empty log after compactions: every device starts reading it from the start.
     if (props.getProperty('EPOCH')) props.setProperty('EPOCH', String(currentEpoch(props) + 1));
   }

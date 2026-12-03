@@ -246,9 +246,8 @@ object HubSync {
 
     /** Maps between local rows and global ids for one run. */
     private class Ids(val dev: String, val rows: MutableMap<String, Store.HubRow>) {
-        val reverse = HashMap<String, String>().apply {
-            rows.values.forEach { if (it.localId != 0L) put("${it.letter}:${it.localId}", it.gid) }
-        }
+        val reverse = HashMap<String, String>(HubMerge.claims(rows.values.filter { it.localId != 0L }
+            .map { HubMerge.Claim(it.gid, "${it.letter}:${it.localId}", it.day == HubMerge.ALIAS) }))
 
         fun gid(letter: Char, id: Long): String =
             if (letter == HubRecords.ACT && id == IDLE) HubRecords.IDLE else reverse["$letter:$id"] ?: HubRecords.ownId(dev, letter, id)
@@ -265,7 +264,11 @@ object HubSync {
 
         fun remember(r: Store.HubRow) {
             rows[r.gid] = r
-            if (r.localId != 0L) reverse["${r.letter}:${r.localId}"] = r.gid
+            if (r.localId == 0L) return
+            val key = "${r.letter}:${r.localId}"
+            // An alias never takes a row's name from the record that has it.
+            if (r.day == HubMerge.ALIAS && reverse[key].let { it != null && it != r.gid }) return
+            reverse[key] = r.gid
         }
     }
 
@@ -542,10 +545,13 @@ object HubSync {
      */
     private fun applyDefinition(ctx: Context, ids: Ids, letter: Char, gid: String, v: Long, r: Map<String, Any?>, taken: Taken): Boolean {
         if (letter == HubRecords.ACT && gid == HubRecords.IDLE) return false
+        // Only this install's own and the PC's: never an old phone install's history.
+        if (!HubMerge.takes(ids.dev, gid)) return false
         val del = HubRecords.bool(r, "del")
         val local = ids.local(letter, gid)
+        var alias = ids.rows[gid]?.day == HubMerge.ALIAS
         fun remember(id: Long, hash: String) {
-            val row = Store.HubRow(gid, letter, id, "", hash, v)
+            val row = Store.HubRow(gid, letter, id, if (alias && id != 0L) HubMerge.ALIAS else "", hash, v)
             Store.saveHubRows(ctx, listOf(row))
             ids.remember(row)
         }
@@ -555,17 +561,30 @@ object HubSync {
             remember(0L, "-")
             return why == null
         }
+        // Shares row [id] (same name) without changing it: the PC's entries and readings using this record apply to it.
+        fun shareRow(id: Long, note: String): Boolean {
+            alias = true
+            taken.kept.add(note)
+            remember(id, HubRecords.hash(r))
+            return true
+        }
         val id: Long
         val rec: Map<String, Any?>
         val kept: List<String>
         when (letter) {
             HubRecords.ACT -> {
                 val acts = Store.allActs(ctx)
-                val have = local?.let { l -> acts.firstOrNull { it.id == l } }
+                var have = local?.let { l -> acts.firstOrNull { it.id == l } }
                 if (have == null && !del) {
                     val name = HubRecords.str(r, "name")?.trim().orEmpty()
-                    acts.firstOrNull { it.name.trim().equals(name, ignoreCase = true) }?.let {
-                        return notTaken("didn't add the activity $name: there's one by that name")
+                    val same = acts.firstOrNull { it.name.trim().equals(name, ignoreCase = true) }
+                    when (val n = HubMerge.newRow(ids.dev, gid, same?.id, same != null && ids.claimed(letter, same.id))) {
+                        HubMerge.NewRow.Skip -> return notTaken("didn't add the activity $name: there's one by that name")
+                        HubMerge.NewRow.Create -> {}
+                        is HubMerge.NewRow.Use -> {
+                            if (n.alias) return shareRow(n.id, "the PC's activity $name is the one here")
+                            have = same
+                        }
                     }
                 }
                 val m = HubMerge.act(have, r, PALETTE[acts.size % PALETTE.size]) ?: return notTaken(null).let { del }
@@ -579,10 +598,17 @@ object HubSync {
                 if (have == null && !del) {
                     val title = HubRecords.str(r, "title")?.trim().orEmpty()
                     val kind = HubRecords.str(r, "kind") ?: ""
-                    // A name the phone has that no hub record names yet (a vault note's link off the chips): that one.
-                    have = HubMerge.unclaimed(links, title, kind) { ids.claimed(HubRecords.LINK, it) }
-                    if (have == null && links.any { it.kind == kind && it.title.trim().equals(title, ignoreCase = true) }) {
-                        return notTaken("didn't add $title: there's one by that name")
+                    // A name the phone has that no hub record names yet (a vault note's link off the chips): that one;
+                    // else one that's named already, shared.
+                    val same = HubMerge.unclaimed(links, title, kind) { ids.claimed(HubRecords.LINK, it) }
+                        ?: links.filter { it.kind == kind && it.title.trim().equals(title, ignoreCase = true) }.minByOrNull { it.id }
+                    when (val n = HubMerge.newRow(ids.dev, gid, same?.id, same != null && ids.claimed(letter, same.id))) {
+                        HubMerge.NewRow.Skip -> return notTaken("didn't add $title: there's one by that name")
+                        HubMerge.NewRow.Create -> {}
+                        is HubMerge.NewRow.Use -> {
+                            if (n.alias) return shareRow(n.id, "the PC's $title is the one here")
+                            have = same
+                        }
                     }
                 }
                 val m = HubMerge.link(have, have != null && (have.inVault || have.fromVault), r) ?: return notTaken(null).let { del }
@@ -592,11 +618,17 @@ object HubSync {
             }
             else -> {
                 val trackers = Store.allTrackers(ctx)
-                val have = local?.let { l -> trackers.firstOrNull { it.id == l } }
+                var have = local?.let { l -> trackers.firstOrNull { it.id == l } }
                 if (have == null && !del) {
                     val name = HubRecords.str(r, "name")?.trim().orEmpty()
-                    trackers.firstOrNull { it.name.trim().equals(name, ignoreCase = true) }?.let {
-                        return notTaken("didn't add the tracker $name: there's one by that name")
+                    val same = trackers.firstOrNull { it.name.trim().equals(name, ignoreCase = true) }
+                    when (val n = HubMerge.newRow(ids.dev, gid, same?.id, same != null && ids.claimed(letter, same.id))) {
+                        HubMerge.NewRow.Skip -> return notTaken("didn't add the tracker $name: there's one by that name")
+                        HubMerge.NewRow.Create -> {}
+                        is HubMerge.NewRow.Use -> {
+                            if (n.alias) return shareRow(n.id, "the PC's tracker $name is the one here")
+                            have = same
+                        }
                     }
                 }
                 val readings = have?.let { Store.readingCount(ctx, it.id) } ?: 0
