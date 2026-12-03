@@ -2357,6 +2357,79 @@ object Store {
         if (there) deleteMoment(ctx, id)
     }
 
+    /**
+     * An activity from another device ([HubMerge.act] decided its fields): updates row [id] or makes
+     * one. Returns the row id. Never touches "doing nothing" (id 0). A change that shows in what's
+     * written out (name, emoji, group, color) redoes the written days, as an edit here does.
+     */
+    fun hubPutAct(ctx: Context, id: Long?, a: Act): Long {
+        val v = ContentValues().apply {
+            put("name", a.name)
+            put("emoji", a.emoji)
+            put("color", a.color)
+            put("pos", a.pos)
+            put("show_btn", if (a.show) 1 else 0)
+            put("grp", a.group)
+            put("archived", if (a.archived) 1 else 0)
+        }
+        val old = id?.takeIf { it != IDLE }?.let { i -> allActs(ctx).firstOrNull { it.id == i } }
+        if (old == null) return db(ctx).insertOrThrow("activity", null, v).also { exportersChanged(ctx) }
+        db(ctx).update("activity", v, "id=?", args(old.id))
+        if (old.name != a.name || old.emoji != a.emoji || old.group != a.group || old.color != a.color) markWrittenDirty(ctx)
+        return old.id
+    }
+
+    /** A person, place or context from another device ([HubMerge.link]): updates row [id] or makes one. Returns the row id. */
+    fun hubPutLink(ctx: Context, id: Long?, l: Link): Long {
+        val v = ContentValues().apply {
+            put("title", l.title)
+            put("kind", l.kind)
+            put("emoji", l.emoji)
+            put("pos", l.pos)
+            put("pinned", if (l.pinned) 1 else 0)
+            put("archived", if (l.archived) 1 else 0)
+        }
+        val old = id?.let { i -> db(ctx).rawQuery("SELECT title, kind, emoji FROM link WHERE id = ?", args(i)).use { c -> if (c.moveToFirst()) Triple(c.getString(0), c.getString(1), c.getString(2)) else null } }
+        if (id == null || old == null) return db(ctx).insertOrThrow("link", null, v).also { exportersChanged(ctx) }
+        db(ctx).update("link", v, "id=?", args(id))
+        if (old != Triple(l.title, l.kind, l.emoji)) markWrittenDirty(ctx)
+        return id
+    }
+
+    /**
+     * A tracker from another device ([HubMerge.tracker]): updates row [id] or makes one. Returns the
+     * row id. Checked again here, in the same transaction as the write: a tracker with readings keeps
+     * its kind and unit, and an existing tracker keeps its preset.
+     */
+    fun hubPutTracker(ctx: Context, id: Long?, t: Tracker): Long {
+        var changed = false
+        val rid = tx(ctx) { d ->
+            val old = id?.let { i -> allTrackers(ctx).firstOrNull { it.id == i } }
+            val locked = old != null && readingCount(ctx, old.id) > 0
+            val v = ContentValues().apply {
+                put("name", t.name.trim())
+                put("emoji", t.emoji.trim())
+                put("kind", if (locked) old!!.kind else if (t.kind in TrackerKind.ALL) t.kind else TrackerKind.TOGGLE)
+                put("options", Trackers.optionsText(t.options))
+                put("unit", if (locked) old!!.unit else t.unit.trim())
+                put("pos", t.pos)
+                put("archived", if (t.archived) 1 else 0)
+                val preset = if (old != null) old.preset else t.preset
+                if (preset != null) put("preset", preset) else putNull("preset")
+            }
+            if (old == null) {
+                changed = true
+                d.insertOrThrow("tracker", null, v)
+            } else {
+                d.update("tracker", v, "id=?", args(old.id))
+                changed = old.name != t.name.trim() || old.emoji != t.emoji.trim() || old.options != t.options || (!locked && (old.kind != t.kind || old.unit != t.unit.trim()))
+                old.id
+            }
+        }
+        if (changed) markWrittenDirty(ctx) else exportersChanged(ctx)
+        return rid
+    }
+
     /** Every diary day with an entry or a moment, for the first send of a whole log. */
     fun hubAllDays(ctx: Context): List<Long> {
         val days = java.util.TreeSet<Long>()

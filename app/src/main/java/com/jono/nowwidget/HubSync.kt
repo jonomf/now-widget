@@ -10,10 +10,12 @@ import com.jono.nowwidget.core.DiaryDay
 import com.jono.nowwidget.core.Entry
 import com.jono.nowwidget.core.HubDayNotes
 import com.jono.nowwidget.core.HubJson
+import com.jono.nowwidget.core.HubMerge
 import com.jono.nowwidget.core.HubRecords
 import com.jono.nowwidget.core.IDLE
 import com.jono.nowwidget.core.Json
 import com.jono.nowwidget.core.ObsidianDay
+import com.jono.nowwidget.core.PALETTE
 import java.io.IOException
 import java.net.HttpURLConnection
 import java.net.URL
@@ -54,6 +56,14 @@ object HubPrefs {
      */
     fun epoch(ctx: Context): Long = p(ctx).getLong("hub_epoch", 0L)
     fun setCursor(ctx: Context, v: Long, epoch: Long) = p(ctx).edit().putLong("hub_cursor", v).putLong("hub_epoch", epoch).apply()
+
+    /**
+     * Once per install of a build that takes in other devices' activities, links and trackers: the
+     * hub is read again from the start, so the ones an older build skipped (and moved past) come in.
+     */
+    private const val DEFS_READ = 1
+    fun needsReread(ctx: Context): Boolean = p(ctx).getInt("hub_defs_read", 0) < DEFS_READ
+    fun setReread(ctx: Context) = p(ctx).edit().putInt("hub_defs_read", DEFS_READ).apply()
 
     fun lastSync(ctx: Context): Long = p(ctx).getLong("hub_last", 0L)
     fun lastResult(ctx: Context): String = p(ctx).getString("hub_result", "") ?: ""
@@ -250,6 +260,9 @@ object HubSync {
             return HubRecords.ownLocal(dev, letter, gid)
         }
 
+        /** Whether some record already names this local row. */
+        fun claimed(letter: Char, id: Long): Boolean = reverse.containsKey("$letter:$id")
+
         fun remember(r: Store.HubRow) {
             rows[r.gid] = r
             if (r.localId != 0L) reverse["${r.letter}:${r.localId}"] = r.gid
@@ -335,7 +348,8 @@ object HubSync {
         val notes = dayNotes(ctx, dev, out)
 
         // 2. Send it, a batch at a time, taking in what's new from the hub as we go.
-        var cursor = HubPrefs.cursor(ctx)
+        val reread = HubPrefs.needsReread(ctx)
+        var cursor = if (reread) 0L else HubPrefs.cursor(ctx)
         // Sent with every request: when the hub's log was compacted since (another epoch), the hub
         // answers from its start, and records already here are skipped by their version in [apply].
         var epoch = HubPrefs.epoch(ctx)
@@ -372,8 +386,11 @@ object HubSync {
         } while ((sent < out.size || more) && requests < MAX_REQUESTS)
 
         // 3. Take in what other devices changed.
-        val (applied, skipped) = apply(ctx, ids, incoming)
+        val taken = apply(ctx, ids, incoming)
+        val applied = taken.applied
+        val skipped = taken.skipped
         HubPrefs.setCursor(ctx, cursor, epoch)
+        if (reread) HubPrefs.setReread(ctx)
 
         // 4. The days that were sent in full are clean (unless marked again meanwhile).
         if (sent >= out.size) {
@@ -383,12 +400,14 @@ object HubSync {
 
         val parts = ArrayList<String>()
         if (compacted) parts.add("the hub was compacted, so its log was read again from the start")
+        else if (reread) parts.add("read the hub again from the start once, for the PC's edits")
         parts.add(if (sent == 0) "nothing to send" else "sent $sent")
         parts.add(if (applied == 0) "nothing new from other devices" else "took in $applied from other devices")
         if (notes.retiring > 0) parts.add("retired ${notes.retiring} (now) note" + (if (notes.retiring == 1) "" else "s") + " the PC had")
         if (notes.sent > 0) parts.add("${notes.sent} (now) note" + (if (notes.sent == 1) "" else "s") + " for the PC")
         if (notes.failed.isNotEmpty()) parts.add("(now) notes not sent: " + notes.problems.take(3).joinToString("; "))
         if (skipped > 0) parts.add("$skipped not taken in (made on another install, or they point at something this phone doesn't have)")
+        if (taken.kept.isNotEmpty()) parts.add("from other devices, " + taken.kept.distinct().take(3).joinToString("; ") + (if (taken.kept.distinct().size > 3) "; …" else ""))
         if (sent < out.size || more) parts.add("more to do next time")
         HubPrefs.setResult(ctx, System.currentTimeMillis(), parts.joinToString(", "))
         if (applied > 0) WidgetRenderer.refresh(ctx)
@@ -396,6 +415,8 @@ object HubSync {
         // Days dirtied only by taking changes in settle on that next run, which finds nothing to send.
         again = when {
             sent < out.size || more -> 10_000L
+            // Something was kept back here: this phone's version goes out next.
+            taken.resend -> DEBOUNCE_MS
             Store.dirtyDays(ctx, Store.HUB).isNotEmpty() -> DEBOUNCE_MS
             else -> 0L
         }
@@ -471,8 +492,11 @@ object HubSync {
         return Notes(dirty, failed, problems, versions, sent)
     }
 
-    /** Applies the newest version of each record from other devices. Returns (applied, skipped). */
-    private fun apply(ctx: Context, ids: Ids, incoming: List<Map<String, Any?>>): Pair<Int, Int> {
+    /** What [apply] did: how many records it took in or not, what it kept back, and whether to send this phone's versions back. */
+    private class Taken(var applied: Int = 0, var skipped: Int = 0, val kept: ArrayList<String> = ArrayList(), var resend: Boolean = false)
+
+    /** Applies the newest version of each record from other devices. */
+    private fun apply(ctx: Context, ids: Ids, incoming: List<Map<String, Any?>>): Taken {
         val newest = LinkedHashMap<String, Map<String, Any?>>()
         for (r in incoming) {
             if (HubRecords.str(r, "dev") == ids.dev) continue
@@ -481,8 +505,7 @@ object HubSync {
             if (have == null || HubRecords.wins(HubRecords.long(r, "v") ?: 0L, HubRecords.str(r, "dev") ?: "", HubRecords.long(have, "v") ?: 0L, HubRecords.str(have, "dev") ?: "")) newest[id] = r
         }
         val order = listOf("act", "link", "mood", "tag", "tracker", "entry", "moment")
-        var applied = 0
-        var skipped = 0
+        val taken = Taken()
         for (r in newest.values.sortedBy { order.indexOf(HubRecords.str(it, "k")).let { i -> if (i < 0) 99 else i } }) {
             val gid = HubRecords.str(r, "id") ?: continue
             val letter = HubRecords.letterOf(HubRecords.str(r, "k") ?: "") ?: continue
@@ -496,17 +519,100 @@ object HubSync {
                 when (letter) {
                     HubRecords.ENTRY -> applyEntry(ctx, ids, gid, v, r)
                     HubRecords.MOMENT -> applyMoment(ctx, ids, gid, v, r)
-                    // Activities, people and places, moods, feeling words and trackers are made on the phone;
-                    // another device's versions of them aren't taken in yet.
+                    HubRecords.ACT, HubRecords.LINK, HubRecords.TRACKER -> applyDefinition(ctx, ids, letter, gid, v, r, taken)
+                    // Moods and feeling words are made on the phone; another device's versions of them aren't taken in yet.
                     else -> false
                 }
             } catch (e: Exception) {
                 HubPrefs.setError(ctx, "Couldn't take in ${HubRecords.str(r, "k")}: ${e.message ?: e.javaClass.simpleName}")
                 false
             }
-            if (ok) applied++ else skipped++
+            if (ok) taken.applied++ else taken.skipped++
         }
-        return applied to skipped
+        return taken
+    }
+
+    /**
+     * Another device's activity, person/place/context or tracker (the PC's Edit view), merged by the
+     * phone's rules ([HubMerge]): never deleted (archived), a vault note's link keeps its title, a
+     * tracker with readings keeps its kind and unit. A new one becomes a local row, unless a row by
+     * that name is already on the hub (another install's copy): that isn't taken in. When the phone
+     * ends up with something other than the record (kept back, or tidied), its own version is sent
+     * back next, so every device ends up the same.
+     */
+    private fun applyDefinition(ctx: Context, ids: Ids, letter: Char, gid: String, v: Long, r: Map<String, Any?>, taken: Taken): Boolean {
+        if (letter == HubRecords.ACT && gid == HubRecords.IDLE) return false
+        val del = HubRecords.bool(r, "del")
+        val local = ids.local(letter, gid)
+        fun remember(id: Long, hash: String) {
+            val row = Store.HubRow(gid, letter, id, "", hash, v)
+            Store.saveHubRows(ctx, listOf(row))
+            ids.remember(row)
+        }
+        // Not taken in, and not tried again until a newer version comes.
+        fun notTaken(why: String?): Boolean {
+            if (why != null) taken.kept.add(why)
+            remember(0L, "-")
+            return why == null
+        }
+        val id: Long
+        val rec: Map<String, Any?>
+        val kept: List<String>
+        when (letter) {
+            HubRecords.ACT -> {
+                val acts = Store.allActs(ctx)
+                val have = local?.let { l -> acts.firstOrNull { it.id == l } }
+                if (have == null && !del) {
+                    val name = HubRecords.str(r, "name")?.trim().orEmpty()
+                    acts.firstOrNull { it.name.trim().equals(name, ignoreCase = true) }?.let {
+                        return notTaken("didn't add the activity $name: there's one by that name")
+                    }
+                }
+                val m = HubMerge.act(have, r, PALETTE[acts.size % PALETTE.size]) ?: return notTaken(null).let { del }
+                id = Store.hubPutAct(ctx, have?.id, m.row)
+                rec = HubRecords.act(gid, Store.allActs(ctx).firstOrNull { it.id == id } ?: return false)
+                kept = m.kept
+            }
+            HubRecords.LINK -> {
+                val links = Store.allLinks(ctx)
+                var have = local?.let { l -> links.firstOrNull { it.id == l } }
+                if (have == null && !del) {
+                    val title = HubRecords.str(r, "title")?.trim().orEmpty()
+                    val kind = HubRecords.str(r, "kind") ?: ""
+                    // A name the phone has that no hub record names yet (a vault note's link off the chips): that one.
+                    have = HubMerge.unclaimed(links, title, kind) { ids.claimed(HubRecords.LINK, it) }
+                    if (have == null && links.any { it.kind == kind && it.title.trim().equals(title, ignoreCase = true) }) {
+                        return notTaken("didn't add $title: there's one by that name")
+                    }
+                }
+                val m = HubMerge.link(have, have != null && (have.inVault || have.fromVault), r) ?: return notTaken(null).let { del }
+                id = Store.hubPutLink(ctx, have?.id, m.row)
+                rec = HubRecords.link(gid, Store.allLinks(ctx).firstOrNull { it.id == id } ?: return false)
+                kept = m.kept
+            }
+            else -> {
+                val trackers = Store.allTrackers(ctx)
+                val have = local?.let { l -> trackers.firstOrNull { it.id == l } }
+                if (have == null && !del) {
+                    val name = HubRecords.str(r, "name")?.trim().orEmpty()
+                    trackers.firstOrNull { it.name.trim().equals(name, ignoreCase = true) }?.let {
+                        return notTaken("didn't add the tracker $name: there's one by that name")
+                    }
+                }
+                val readings = have?.let { Store.readingCount(ctx, it.id) } ?: 0
+                val presets = trackers.filter { it.id != have?.id }.mapNotNull { it.preset }.toSet()
+                val m = HubMerge.tracker(have, readings, presets, r) ?: return notTaken(null).let { del }
+                id = Store.hubPutTracker(ctx, have?.id, m.row)
+                rec = HubRecords.tracker(gid, Store.allTrackers(ctx).firstOrNull { it.id == id } ?: return false)
+                kept = m.kept
+            }
+        }
+        // A deletion is kept here as an archived row; the others take the record as it is.
+        val same = del || (kept.isEmpty() && HubMerge.same(rec, r))
+        remember(id, if (same) HubRecords.hash(rec) else "")
+        if (!same) taken.resend = true
+        taken.kept.addAll(kept)
+        return true
     }
 
     private fun applyEntry(ctx: Context, ids: Ids, gid: String, v: Long, r: Map<String, Any?>): Boolean {

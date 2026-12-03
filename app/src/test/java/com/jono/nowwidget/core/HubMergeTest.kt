@@ -1,0 +1,138 @@
+package com.jono.nowwidget.core
+
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class HubMergeTest {
+    private val gid = "ph-3f9a1c:a:4"
+    private val work = Act(4, "Work", "💼", -10711617, 0, true, "Work", false)
+
+    /** A record as the PC's Edit view writes it: the latest version copied, some fields changed. */
+    private fun edited(rec: Map<String, Any?>, vararg changes: Pair<String, Any?>) = rec + changes.toMap() + mapOf("v" to 99L, "dev" to "pc-1a2b3c")
+
+    @Test
+    fun anActivityRenameIsTakenWithEverythingElseKept() {
+        val r = edited(HubRecords.act(gid, work), "name" to "Deep work", "emoji" to "🧠")
+        val m = HubMerge.act(work, r)!!
+        assertEquals(work.copy(name = "Deep work", emoji = "🧠"), m.row)
+        assertTrue(m.kept.isEmpty())
+        assertTrue("the phone then has exactly the record: nothing to send back", HubMerge.same(HubRecords.act(gid, m.row), r))
+    }
+
+    @Test
+    fun aDeletionOnlyArchivesAndOfNothingIsNothing() {
+        val m = HubMerge.act(work, HubRecords.tombstone(gid, "act"))!!
+        assertEquals(work.copy(archived = true), m.row)
+        assertNull(HubMerge.act(null, HubRecords.tombstone(gid, "act")))
+        val link = Link(7, "Sam", LinkKind.PERSON, "", 1, false)
+        assertEquals(link.copy(archived = true), HubMerge.link(link, false, HubRecords.tombstone("x:l:7", "link"))!!.row)
+        val t = Tracker(3, "Water", "💧", TrackerKind.NUMBER, emptyList(), "glasses", 2, false, TrackerPreset.WATER)
+        assertEquals(t.copy(archived = true), HubMerge.tracker(t, 40, emptySet(), HubRecords.tombstone("x:k:3", "tracker"))!!.row)
+    }
+
+    @Test
+    fun aBlankNameKeepsTheOldOneAndANewOneNeedsAName() {
+        val m = HubMerge.act(work, edited(HubRecords.act(gid, work), "name" to "  "))!!
+        assertEquals("Work", m.row.name)
+        assertEquals(1, m.kept.size)
+        assertFalse(HubMerge.same(HubRecords.act(gid, m.row), edited(HubRecords.act(gid, work), "name" to "  ")))
+        assertNull(HubMerge.act(null, mapOf("k" to "act", "id" to "pc-1:a:x", "name" to "")))
+    }
+
+    @Test
+    fun aNewActivityTakesTheFieldsItHasAndDefaultsTheRest() {
+        val m = HubMerge.act(null, mapOf("k" to "act", "id" to "pc-1:a:x", "name" to " Reading ", "emoji" to "📖", "pos" to 12L), newColor = PALETTE[3])!!
+        assertEquals(Act(0, "Reading", "📖", PALETTE[3], 12, true, "", false), m.row)
+    }
+
+    @Test
+    fun aVaultNoteKeepsItsTitleButTakesTheRest() {
+        val sam = Link(7, "Sam", LinkKind.PERSON, "", 1, false, pinned = false, inVault = true)
+        val r = edited(HubRecords.link("x:l:7", sam), "title" to "Samuel", "emoji" to "🎸", "pinned" to true)
+        val m = HubMerge.link(sam, vaultBound = true, r = r)!!
+        assertEquals("Sam", m.row.title)
+        assertEquals("🎸", m.row.emoji)
+        assertTrue(m.row.pinned)
+        assertTrue(m.kept.single().contains("vault"))
+        assertFalse("sent back so the PC gets the note's name again", HubMerge.same(HubRecords.link("x:l:7", m.row), r))
+        // Not bound to a note: renamed.
+        assertEquals("Samuel", HubMerge.link(sam.copy(inVault = false), vaultBound = false, r = r)!!.row.title)
+    }
+
+    @Test
+    fun aLinkKindMustBeOneOfTheKinds() {
+        val home = Link(2, "Home", LinkKind.PLACE, "🏠", 0, false)
+        val m = HubMerge.link(home, false, edited(HubRecords.link("x:l:2", home), "kind" to "planet"))!!
+        assertEquals(LinkKind.PLACE, m.row.kind)
+        assertEquals(1, m.kept.size)
+        assertNull(HubMerge.link(null, false, mapOf("k" to "link", "id" to "pc:l:1", "title" to "Mars", "kind" to "planet")))
+        val made = HubMerge.link(null, false, mapOf("k" to "link", "id" to "pc:l:1", "title" to "Mars", "kind" to "place", "pinned" to true))!!
+        assertEquals(Link(0, "Mars", LinkKind.PLACE, "", 0, false, pinned = true), made.row)
+    }
+
+    @Test
+    fun aTrackerWithReadingsKeepsItsKindAndUnit() {
+        val water = Tracker(3, "Water", "💧", TrackerKind.NUMBER, emptyList(), "glasses", 2, false, TrackerPreset.WATER)
+        val r = edited(HubRecords.tracker("x:k:3", water), "kind" to TrackerKind.PICK, "unit" to "cups", "options" to "Tap\nBottle", "name" to "H2O")
+        val m = HubMerge.tracker(water, readings = 12, presetsHere = emptySet(), r = r)!!
+        assertEquals(TrackerKind.NUMBER, m.row.kind)
+        assertEquals("glasses", m.row.unit)
+        assertEquals("H2O", m.row.name)
+        assertEquals("no choices on a number", emptyList<String>(), m.row.options)
+        assertEquals(TrackerPreset.WATER, m.row.preset)
+        assertTrue(m.kept.single().contains("12 readings"))
+        // No readings yet: it may change.
+        val free = HubMerge.tracker(water, readings = 0, presetsHere = emptySet(), r = r)!!
+        assertEquals(TrackerKind.PICK, free.row.kind)
+        assertEquals("cups", free.row.unit)
+        assertEquals(listOf("Tap", "Bottle"), free.row.options)
+        assertTrue(free.kept.isEmpty())
+        assertTrue(HubMerge.same(HubRecords.tracker("x:k:3", free.row), r))
+    }
+
+    @Test
+    fun aTrackersPresetIsThePhonesAndANewOneGetsOnlyAFreeOne() {
+        val t = Tracker(5, "Meds", "💊", TrackerKind.TOGGLE, emptyList(), "", 4, false, TrackerPreset.MEDS)
+        assertEquals(TrackerPreset.MEDS, HubMerge.tracker(t, 0, emptySet(), edited(HubRecords.tracker("x:k:5", t), "preset" to null))!!.row.preset)
+        val newRec = mapOf("k" to "tracker", "id" to "pc:k:1", "name" to "Pills", "kind" to TrackerKind.TOGGLE, "preset" to TrackerPreset.MEDS)
+        assertNull(HubMerge.tracker(null, 0, setOf(TrackerPreset.MEDS), newRec)!!.row.preset)
+        assertEquals(TrackerPreset.MEDS, HubMerge.tracker(null, 0, emptySet(), newRec)!!.row.preset)
+    }
+
+    @Test
+    fun aNewTrackerIsTidiedAsThePhonesEditorSavesIt() {
+        val m = HubMerge.tracker(null, 0, emptySet(), mapOf(
+            "k" to "tracker", "id" to "pc:k:1", "name" to "Mood check", "emoji" to "", "kind" to TrackerKind.TOGGLE,
+            "options" to "a\nb", "unit" to "min", "pos" to 9L, "archived" to false, "preset" to null,
+        ))!!
+        assertEquals(Tracker(0, "Mood check", "", TrackerKind.TOGGLE, emptyList(), "", 9, false, null), m.row)
+        assertNull(HubMerge.tracker(null, 0, emptySet(), mapOf("k" to "tracker", "id" to "pc:k:2", "name" to "X", "kind" to "dial")))
+        val pick = HubMerge.tracker(null, 0, emptySet(), mapOf("k" to "tracker", "id" to "pc:k:3", "name" to "Walk", "kind" to "pick", "options" to " Short \n\nlong\nLong\r\n", "unit" to " min "))!!
+        assertEquals(listOf("Short", "long"), pick.row.options)
+        assertEquals("min", pick.row.unit)
+    }
+
+    @Test
+    fun anUnclaimedLinkByThatNameIsTheOneButNotAClaimedOne() {
+        val links = listOf(
+            Link(1, "Sam", LinkKind.PERSON, "", 0, false, fromVault = true),
+            Link(2, "sam", LinkKind.PLACE, "", 0, false),
+            Link(3, "Ana", LinkKind.PERSON, "", 0, true),
+        )
+        assertEquals(1L, HubMerge.unclaimed(links, " SAM", LinkKind.PERSON) { false }?.id)
+        assertNull("already on the hub", HubMerge.unclaimed(links, "Sam", LinkKind.PERSON) { it == 1L })
+        assertEquals(3L, HubMerge.unclaimed(links, "ana", LinkKind.PERSON) { false }?.id)
+        assertNull(HubMerge.unclaimed(links, "Bo", LinkKind.PERSON) { false })
+    }
+
+    @Test
+    fun recordEncodingsAreUnchanged() {
+        // The pinned shapes the hub already holds (HubRecordsTest has the golden texts): merging reads them as they are.
+        val rec = HubRecords.act(gid, work)
+        assertEquals(work, HubMerge.act(work, rec + mapOf("v" to 1L, "dev" to "pc-1"))!!.row)
+        assertEquals(work.copy(id = 0), HubMerge.act(null, rec)!!.row)
+    }
+}

@@ -55,6 +55,15 @@ Fields by kind (ids of other records are global ids; the "doing nothing" activit
   record it made, and a writer stops writing a day whose newest record is a deletion. Only the phone
   makes them. The phone ignores `day` records from other devices.
 
+Who makes what: entries and moments come from every device. Activities, links and trackers are
+made on the phone and can be edited on the PC (copy the latest version, change only the edited
+fields); the phone applies another device's version by its own rules and, when it keeps something
+back, sends its own version back so every device ends up with it: nothing is ever deleted (a
+deletion archives), a link that's a vault note keeps its `title`, a tracker with readings keeps its
+`kind` and `unit`, an existing tracker keeps its `preset`, a new tracker gets a `preset` only if no
+tracker has it yet, and a new record whose name is already taken on the phone isn't taken in. Moods
+and feeling words are made on the phone only.
+
 ## Merging
 
 For each `id`, the version with the highest `v` wins (ties: the higher `dev` string). A device
