@@ -32,6 +32,9 @@ jobs:
       - name: Test the Store's SQL
         run: python3 tools/test_store_sql.py
 
+      - name: Test the hub script (compaction)
+        run: node tools/test_hub.js
+
       - name: Unit tests
         run: gradle :app:testDebugUnitTest --stacktrace --no-daemon
 

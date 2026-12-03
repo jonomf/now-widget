@@ -11,13 +11,30 @@
  *  5. Paste the URL and the key into the phone app (Settings → Hub) and the Windows Now widget (⚙).
  *
  * "Anyone" means anyone with the URL can reach it, but nothing happens without the key.
- * After changing this script: Deploy → Manage deployments → edit → Version: New version.
+ * After changing this script: Deploy → Manage deployments → ✏️ (edit) → Version: New version → Deploy.
+ * The URL stays the same.
  *
- * The "log" sheet is append-only: never sort or delete its rows (a row's position is its seq).
+ * Compacting (the log grows with every version of every record):
+ *  - Update the phone app and the Windows widget first (builds that send "epoch"). An older app
+ *    keeps working until the first compaction; after it, it shows "update this app" and keeps its
+ *    changes until it's updated (nothing is lost, nothing is skipped).
+ *  - Choose "compact" at the top and click Run. It keeps the newest version of every record
+ *    (deletions too), in a new "log" sheet; the old one stays as "log before compaction <date>"
+ *    (the one before that is deleted). Every device then reads the log from the start once.
+ *  - Optional: run "turnOnWeeklyCompaction" once (Sunday around 4am; it skips a week when there's
+ *    little to gain). "turnOffWeeklyCompaction" stops it.
+ *
+ * The "log" sheet is append-only between compactions: never sort or delete its rows by hand (a
+ * row's position is its seq).
  */
 
 const SHEET = 'log';
+const TEMP = 'log-compacting';
+const BACKUP = 'log before compaction ';
 const HEADER = ['received', 'device', 'id', 'kind', 'version', 'deleted', 'record'];
+/** The weekly run skips a week that would drop fewer rows than this. */
+const WEEKLY_MIN_DROP = 2000;
+const WRITE_CHUNK = 5000;
 
 function doPost(e) {
   let req;
@@ -26,13 +43,24 @@ function doPost(e) {
   } catch (err) {
     return reply({ ok: false, error: 'bad request' });
   }
-  const key = PropertiesService.getScriptProperties().getProperty('KEY');
+  const props = PropertiesService.getScriptProperties();
+  const key = props.getProperty('KEY');
   if (!key || req.key !== key) return reply({ ok: false, error: 'wrong key' });
 
   const lock = LockService.getScriptLock();
-  lock.waitLock(25000);
+  // A compaction holds the lock for a while: say so rather than fail with an error page.
+  if (!lock.tryLock(25000)) return reply({ ok: false, error: 'busy (compacting?): it will sync again shortly' });
   try {
-    const sh = logSheet();
+    const epoch = currentEpoch(props);
+    // Apps from before compaction don't send an epoch: their cursor means nothing in a compacted
+    // log, so they're stopped (with their changes kept on the device) rather than skip records.
+    const knows = typeof req.epoch === 'number';
+    if (!knows && epoch > 0) {
+      return reply({ ok: false, error: 'this hub was compacted: update this app to keep syncing (your changes are kept until then)' });
+    }
+    const sh = SpreadsheetApp.getActiveSpreadsheet().getSheetByName(SHEET);
+    if (!sh) return reply({ ok: false, error: 'the hub has no log sheet: open its script and run compact (or setup)' });
+
     const push = Array.isArray(req.push) ? req.push : [];
     if (push.length) {
       const now = new Date();
@@ -43,7 +71,10 @@ function doPost(e) {
     }
 
     const last = sh.getLastRow() - 1; // data rows; row (seq + 1) holds seq
-    const since = Math.max(0, Math.min(last, Number(req.since || 0)));
+    // A device that last read another epoch reads this log from the start (newest version wins, so
+    // reading a record again changes nothing).
+    const from = knows && req.epoch !== epoch ? 0 : Number(req.since || 0);
+    const since = Math.max(0, Math.min(last, from));
     const limit = Math.min(1000, Math.max(1, Number(req.limit || 500)));
     const n = Math.min(limit, last - since);
     const changes = [];
@@ -60,7 +91,10 @@ function doPost(e) {
       }
     }
     const seq = since + Math.max(0, n);
-    return reply({ ok: true, seq: seq, last: last, more: seq < last, changes: changes, sheetUrl: SpreadsheetApp.getActiveSpreadsheet().getUrl() });
+    return reply({
+      ok: true, seq: seq, last: last, more: seq < last, changes: changes, epoch: epoch,
+      sheetUrl: SpreadsheetApp.getActiveSpreadsheet().getUrl(),
+    });
   } finally {
     lock.releaseLock();
   }
@@ -78,19 +112,163 @@ function setup() {
     key = Utilities.getUuid().replace(/-/g, '') + Utilities.getUuid().replace(/-/g, '').slice(0, 8);
     props.setProperty('KEY', key);
   }
-  logSheet();
+  const ss = SpreadsheetApp.getActiveSpreadsheet();
+  if (!ss.getSheetByName(SHEET) && ss.getSheetByName(TEMP)) {
+    Logger.log('A compaction was interrupted: run compact to finish it.');
+  } else if (!ss.getSheetByName(SHEET)) {
+    makeLogSheet(ss, null);
+    // A new, empty log after compactions: every device starts reading it from the start.
+    if (props.getProperty('EPOCH')) props.setProperty('EPOCH', String(currentEpoch(props) + 1));
+  }
   Logger.log('Your hub key: ' + key);
 }
 
-function logSheet() {
-  const ss = SpreadsheetApp.getActiveSpreadsheet();
-  let sh = ss.getSheetByName(SHEET);
-  if (!sh) {
-    sh = ss.insertSheet(SHEET);
-    sh.getRange(1, 1, 1, HEADER.length).setValues([HEADER]);
-    sh.setFrozenRows(1);
-  }
+function makeLogSheet(ss, index) {
+  const sh = index == null ? ss.insertSheet(SHEET) : ss.insertSheet(SHEET, index);
+  sh.getRange(1, 1, 1, HEADER.length).setValues([HEADER]);
+  sh.setFrozenRows(1);
   return sh;
+}
+
+function currentEpoch(props) {
+  return Number(props.getProperty('EPOCH') || 0);
+}
+
+// ------------------------------------------------------------------ compaction
+
+/** Run from the editor: keeps only the newest version of every record. */
+function compact() {
+  return compactLog(false);
+}
+
+/** The weekly trigger's run: the same, but only when it would drop enough rows to be worth it. */
+function weeklyCompact() {
+  return compactLog(true);
+}
+
+function turnOnWeeklyCompaction() {
+  turnOffWeeklyCompaction();
+  ScriptApp.newTrigger('weeklyCompact').timeBased().onWeekDay(ScriptApp.WeekDay.SUNDAY).atHour(4).create();
+  Logger.log('Weekly compaction is on (Sundays around 4am).');
+}
+
+function turnOffWeeklyCompaction() {
+  ScriptApp.getProjectTriggers().filter(t => t.getHandlerFunction() === 'weeklyCompact').forEach(t => ScriptApp.deleteTrigger(t));
+}
+
+/**
+ * Newest version of each record, by the same rule the devices use: the higher `v` wins; on a tie the
+ * higher `dev`; the same version again (a re-send) keeps the later row. Deletions are kept like any
+ * version (a device that hasn't seen one yet still needs it). Rows that don't parse are dropped
+ * (devices skip them too; the backup sheet keeps them). Returns the rows to keep, in their order.
+ */
+function compactRows(rows) {
+  const best = new Map();
+  let bad = 0;
+  for (let i = 0; i < rows.length; i++) {
+    let r;
+    try {
+      r = JSON.parse(rows[i][6]);
+    } catch (err) {
+      bad++;
+      continue;
+    }
+    if (!r || typeof r !== 'object' || !r.id) {
+      bad++;
+      continue;
+    }
+    const id = String(r.id);
+    const v = Number(r.v != null ? r.v : rows[i][4]) || 0;
+    const dev = String(r.dev != null ? r.dev : rows[i][1] || '');
+    const have = best.get(id);
+    if (!have || v > have.v || (v === have.v && dev >= have.dev)) best.set(id, { i: i, v: v, dev: dev });
+  }
+  const keep = Array.from(best.values()).map(b => b.i).sort((a, b) => a - b);
+  return { rows: keep.map(i => rows[i]), dropped: rows.length - keep.length, bad: bad };
+}
+
+/**
+ * Writes the compacted log into a new sheet, then swaps it in for "log" under the script lock (no
+ * sync runs meanwhile), bumping the epoch so every device reads it from the start. Order matters if
+ * the run dies part way: the epoch goes up before the swap (devices re-reading the old log is
+ * harmless), and the new sheet is marked complete before either; [recover] finishes the rest.
+ */
+function compactLog(onlyIfWorthIt) {
+  const lock = LockService.getScriptLock();
+  lock.waitLock(120000);
+  try {
+    const ss = SpreadsheetApp.getActiveSpreadsheet();
+    const props = PropertiesService.getScriptProperties();
+    const fixed = recover(ss, props);
+    if (fixed) Logger.log(fixed);
+    const sh = ss.getSheetByName(SHEET);
+    if (!sh) throw new Error('No "log" sheet: run setup first.');
+    const total = sh.getLastRow() - 1;
+    if (total <= 0) {
+      Logger.log('The log is empty: nothing to compact.');
+      return 'empty';
+    }
+    const plan = compactRows(sh.getRange(2, 1, total, HEADER.length).getValues());
+    if (plan.dropped === 0 || (onlyIfWorthIt && plan.dropped < WEEKLY_MIN_DROP)) {
+      Logger.log('Skipped: it would drop only ' + plan.dropped + ' of ' + total + ' rows.');
+      return 'skipped';
+    }
+
+    const tmp = ss.insertSheet(TEMP, sh.getIndex() - 1);
+    const need = plan.rows.length + 1;
+    if (tmp.getMaxRows() < need) tmp.insertRowsAfter(tmp.getMaxRows(), need - tmp.getMaxRows());
+    tmp.getRange(1, 1, 1, HEADER.length).setValues([HEADER]);
+    tmp.setFrozenRows(1);
+    for (let at = 0; at < plan.rows.length; at += WRITE_CHUNK) {
+      const part = plan.rows.slice(at, at + WRITE_CHUNK);
+      tmp.getRange(at + 2, 1, part.length, HEADER.length).setValues(part);
+    }
+    SpreadsheetApp.flush();
+    if (tmp.getLastRow() - 1 !== plan.rows.length) throw new Error('The new sheet came out short; the log is unchanged.');
+    props.setProperty('COMPACT_READY', String(plan.rows.length));
+    props.setProperty('EPOCH', String(currentEpoch(props) + 1));
+
+    ss.getSheets().filter(s => s.getName().indexOf(BACKUP) === 0).forEach(s => ss.deleteSheet(s));
+    const stamp = Utilities.formatDate(new Date(), Session.getScriptTimeZone(), 'yyyy-MM-dd HH:mm');
+    sh.setName(BACKUP + stamp);
+    tmp.setName(SHEET);
+    props.deleteProperty('COMPACT_READY');
+    SpreadsheetApp.flush();
+    const msg = 'Compacted: ' + total + ' rows → ' + plan.rows.length + ' (one per record' +
+      (plan.bad ? '; ' + plan.bad + ' unreadable rows left out' : '') + '). Epoch ' + currentEpoch(props) +
+      '. The old rows are in "' + BACKUP + stamp + '".';
+    Logger.log(msg);
+    return msg;
+  } finally {
+    lock.releaseLock();
+  }
+}
+
+/**
+ * Finishes or undoes a compaction that died part way (call with the lock held). Returns what it
+ * did, or null. A complete new sheet with no "log" beside it becomes "log"; an unfinished one is
+ * deleted (the log was never touched).
+ */
+function recover(ss, props) {
+  const tmp = ss.getSheetByName(TEMP);
+  if (!tmp) {
+    props.deleteProperty('COMPACT_READY');
+    return null;
+  }
+  const ready = props.getProperty('COMPACT_READY');
+  const log = ss.getSheetByName(SHEET);
+  if (!log && ready != null && tmp.getLastRow() - 1 === Number(ready)) {
+    tmp.setName(SHEET);
+    props.setProperty('EPOCH', String(currentEpoch(props) + 1));
+    props.deleteProperty('COMPACT_READY');
+    return 'Finished an interrupted compaction.';
+  }
+  if (log) {
+    ss.deleteSheet(tmp);
+    props.deleteProperty('COMPACT_READY');
+    return 'Removed an unfinished compaction (the log was unchanged).';
+  }
+  throw new Error('"' + TEMP + '" is incomplete and there is no "log" sheet: rename the newest "' + BACKUP + '…" sheet back to "log", delete "' + TEMP + '", then run compact again.');
 }
 
 /** A sheet cell holds at most 50,000 characters: a very long note is cut to fit rather than blocking the sync. */

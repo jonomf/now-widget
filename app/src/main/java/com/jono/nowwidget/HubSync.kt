@@ -31,7 +31,7 @@ object HubPrefs {
         secret(ctx).edit().putString("key", key).commit()
     }
     fun clearHub(ctx: Context) {
-        p(ctx).edit().remove("hub_url").remove("hub_on").remove("hub_cursor").apply()
+        p(ctx).edit().remove("hub_url").remove("hub_on").remove("hub_cursor").remove("hub_epoch").apply()
         secret(ctx).edit().remove("key").commit()
     }
 
@@ -47,7 +47,13 @@ object HubPrefs {
     }
 
     fun cursor(ctx: Context): Long = p(ctx).getLong("hub_cursor", 0L)
-    fun setCursor(ctx: Context, v: Long) = p(ctx).edit().putLong("hub_cursor", v).apply()
+
+    /**
+     * The hub's epoch the cursor belongs to: a compaction of the hub's log moves it on, and the hub
+     * then serves this phone from the start again (hub/PROTOCOL.md). Saved together with the cursor.
+     */
+    fun epoch(ctx: Context): Long = p(ctx).getLong("hub_epoch", 0L)
+    fun setCursor(ctx: Context, v: Long, epoch: Long) = p(ctx).edit().putLong("hub_cursor", v).putLong("hub_epoch", epoch).apply()
 
     fun lastSync(ctx: Context): Long = p(ctx).getLong("hub_last", 0L)
     fun lastResult(ctx: Context): String = p(ctx).getString("hub_result", "") ?: ""
@@ -173,7 +179,7 @@ object HubSync {
     /** A different hub: forget what the old one was sent and taken from it. */
     fun forget(ctx: Context) {
         Store.forgetHub(ctx)
-        HubPrefs.setCursor(ctx, 0L)
+        HubPrefs.setCursor(ctx, 0L, 0L)
     }
 
     fun runJob(ctx: Context) {
@@ -330,6 +336,10 @@ object HubSync {
 
         // 2. Send it, a batch at a time, taking in what's new from the hub as we go.
         var cursor = HubPrefs.cursor(ctx)
+        // Sent with every request: when the hub's log was compacted since (another epoch), the hub
+        // answers from its start, and records already here are skipped by their version in [apply].
+        var epoch = HubPrefs.epoch(ctx)
+        var compacted = false
         val incoming = ArrayList<Map<String, Any?>>()
         var sent = 0
         var requests = 0
@@ -342,7 +352,7 @@ object HubSync {
                 HubDayNotes.version(now, had ?: 0L)
             }
             val push = batch.mapIndexed { i, o -> o.rec + mapOf("v" to versions[i], "dev" to dev) }
-            val res = HubClient.post(url, HubJson.write(mapOf("key" to key, "dev" to dev, "push" to push, "since" to cursor, "limit" to 500L)))
+            val res = HubClient.post(url, HubJson.write(mapOf("key" to key, "dev" to dev, "push" to push, "since" to cursor, "limit" to 500L, "epoch" to epoch)))
             val saved = batch.mapIndexedNotNull { i, o -> if (o.letter == HubRecords.DAY) null else Store.HubRow(o.gid, o.letter, o.localId, o.day, o.hash, versions[i]) }
             Store.saveHubRows(ctx, saved)
             saved.forEach { ids.remember(it) }
@@ -352,13 +362,18 @@ object HubSync {
             sent += batch.size
             (res["changes"] as? List<*>)?.forEach { c -> @Suppress("UNCHECKED_CAST") (c as? Map<String, Any?>)?.let { incoming.add(it) } }
             cursor = HubRecords.long(res, "seq") ?: cursor
+            // A hub from before compaction sends no epoch: nothing changes.
+            HubRecords.long(res, "epoch")?.let { e ->
+                if (e != epoch) compacted = true
+                epoch = e
+            }
             more = res["more"] == true
             requests++
         } while ((sent < out.size || more) && requests < MAX_REQUESTS)
 
         // 3. Take in what other devices changed.
         val (applied, skipped) = apply(ctx, ids, incoming)
-        HubPrefs.setCursor(ctx, cursor)
+        HubPrefs.setCursor(ctx, cursor, epoch)
 
         // 4. The days that were sent in full are clean (unless marked again meanwhile).
         if (sent >= out.size) {
@@ -367,6 +382,7 @@ object HubSync {
         }
 
         val parts = ArrayList<String>()
+        if (compacted) parts.add("the hub was compacted, so its log was read again from the start")
         parts.add(if (sent == 0) "nothing to send" else "sent $sent")
         parts.add(if (applied == 0) "nothing new from other devices" else "took in $applied from other devices")
         if (notes.retiring > 0) parts.add("retired ${notes.retiring} (now) note" + (if (notes.retiring == 1) "" else "s") + " the PC had")

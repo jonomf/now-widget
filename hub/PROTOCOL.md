@@ -69,7 +69,7 @@ One endpoint: `POST <web app url>` with a JSON body. Google answers a POST with 
 it with a GET to read the answer.
 
 ```json
-{ "key": "…", "dev": "pc-1a2b3c", "push": [ records… ], "since": 120, "limit": 500 }
+{ "key": "…", "dev": "pc-1a2b3c", "push": [ records… ], "since": 120, "limit": 500, "epoch": 1 }
 ```
 
 The hub appends the pushed records to the `log` sheet (one row each; a row's number is its `seq`),
@@ -77,16 +77,50 @@ then answers with the rows after `since`:
 
 ```json
 { "ok": true, "seq": 245, "last": 245, "more": false, "changes": [ records…, each with "seq" ],
-  "sheetUrl": "https://docs.google.com/spreadsheets/d/…" }
+  "epoch": 1, "sheetUrl": "https://docs.google.com/spreadsheets/d/…" }
 ```
 
 `sheetUrl` is the hub's own Google Sheet, so a device can link to it (hubs deployed before it was
 added leave it out; the Windows widget then takes a pasted link).
 
-Store `seq` as the next `since`; ask again while `more` is true. Changes include your own pushes:
-skip records whose `dev` is yours. A wrong key answers `{ "ok": false, "error": "wrong key" }`.
+Store `seq` as the next `since`, and `epoch` beside it; ask again while `more` is true. Changes
+include your own pushes: skip records whose `dev` is yours. A wrong key answers
+`{ "ok": false, "error": "wrong key" }`; a compaction under way answers `"busy …"` (try again later,
+keeping what you were sending). Any `ok: false` means nothing was pushed: keep the changes for the
+next sync.
 
-The sheet is append-only. Never sort or delete its rows: `seq` is the row position.
+Between compactions the sheet is append-only. Never sort or delete its rows by hand: `seq` is the
+row position.
+
+## Compaction and the epoch
+
+The log grows with every version of every record (a `day` record carries a whole note each time a
+day changes). `compact` (run from the script editor, or weekly by a trigger) keeps only the newest
+version of each id, by the merge rule above (deletions too: a device that hasn't seen a deletion yet
+still needs it), in the order they were written:
+
+- It runs under the same script lock as the web app, so no sync happens meanwhile (a sync that
+  can't get the lock in 25 s is answered `busy`).
+- It writes the compacted rows into a new sheet, then swaps it in for `log`; the old sheet stays as
+  `log before compaction <date>` (the one before that is deleted). Rows that don't parse are left
+  out (devices skip them anyway).
+- It moves the **epoch** on (Script Property `EPOCH`, 0 before any compaction). Row positions mean
+  something new, so every cursor from before is void.
+- If it dies part way, the next `compact` finishes it (a complete new sheet) or throws the
+  unfinished one away (the log was never touched). With no `log` sheet the web app refuses rather
+  than make an empty one.
+
+Devices send the `epoch` of their cursor (0 if they never got one) with every request. When it
+isn't the hub's, the hub ignores `since` and answers from the start of the log, with its epoch; the
+device stores both. Reading a record again changes nothing (only a newer version is applied), so
+nothing is re-sent or rewritten. This also covers a device part way through paging (`more`) when
+the log is compacted: its next page comes from the start of the new log.
+
+Apps from before epochs send none. Until the first compaction they work as before. After it, the hub
+refuses them (`"this hub was compacted: update this app …"`) and takes none of their pushes: with
+the old cursor they would otherwise skip whatever was pushed after the compaction. They keep their
+changes and send them once updated. A hub deployed before epochs sends none either; devices then
+keep their stored epoch.
 
 ## Sync order
 
