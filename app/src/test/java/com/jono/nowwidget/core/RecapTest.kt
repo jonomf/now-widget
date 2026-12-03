@@ -325,4 +325,86 @@ class RecapTest {
         )
         assertEquals(listOf(eat, work, 4L), Recap.rankActs(acts, mapOf(eat to 3.0)).map { it.id })
     }
+
+    // --- Idle stretches he can flag as gaps ---
+
+    @Test
+    fun idleThatIsntAGapIsListedWithWhy() {
+        val r = build(listOf(
+            e(IDLE, t(2)), // the night before, running at 4am: 4–9 before the first entry
+            e(work, t(9)),
+            e(IDLE, t(10)), // 10–10:10: shorter than the minimum
+            e(work, t(10, 10)),
+            e(IDLE, t(11)), // 11–12: a gap, not listed again
+            e(eat, t(12)),
+            e(IDLE, t(12, 30)), // 12:30–12:33: a pause, not listed
+            e(work, t(12, 33)),
+            e(IDLE, t(13)), // after the last entry on a past day, to 4am
+        ))
+        assertEquals(1, r.gaps.size)
+        assertEquals(
+            listOf(
+                IdleStretch(t(4), t(9), null, false, emptyList(), IdleWhy.BEFORE_FIRST),
+                IdleStretch(t(10), t(10, 10), 3L, false, emptyList(), IdleWhy.SHORT),
+                IdleStretch(t(13), t(28), 9L, true, emptyList(), IdleWhy.AFTER_LAST),
+            ),
+            r.idle,
+        )
+        assertFalse("listing idle stretches doesn't notify", build(listOf(e(work, t(9)), e(IDLE, t(10)), e(work, t(10, 10)), e(IDLE, t(13)))).notify)
+    }
+
+    @Test
+    fun fillingAFlaggedStretchChangesNothingOutsideIt() {
+        val r = build(listOf(e(IDLE, t(2)), e(work, t(9)), e(IDLE, t(10)), e(work, t(10, 10)), e(IDLE, t(13))))
+        val (morning, short, evening) = r.idle
+        // Morning: the idle entry started the night before, so the fill is a new entry at 4am, up to 9am.
+        assertEquals(FillPlan(null, t(4), null), Recap.plan(morning.gap(), FillPart.WHOLE))
+        // Short: its idle entry becomes the activity.
+        assertEquals(FillPlan(3L, null, null), Recap.plan(short.gap(), FillPart.WHOLE))
+        // Evening of a past day: the idle entry runs on past 4am, so idle starts again there.
+        assertEquals(FillPlan(5L, null, t(28)), Recap.plan(evening.gap(), FillPart.WHOLE))
+        assertEquals(FillPlan(5L, null, Recap.middle(evening.gap())), Recap.plan(evening.gap(), FillPart.FIRST_HALF))
+    }
+
+    @Test
+    fun sleepInsideTheDayIsListedAsSleep() {
+        val r = build(listOf(e(work, t(4, 30)), e(IDLE, t(5)), e(work, t(12)), e(IDLE, t(13))))
+        assertTrue(r.gaps.isEmpty())
+        // 4–4:30 (nothing before the first entry ever), then the sleep.
+        assertEquals(listOf(IdleWhy.BEFORE_FIRST, IdleWhy.SLEEP, IdleWhy.AFTER_LAST), r.idle.map { it.why })
+        assertEquals(IdleStretch(t(5), t(12), 2L, false, emptyList(), IdleWhy.SLEEP), r.idle[1])
+    }
+
+    @Test
+    fun timeBeforeTheFirstEntryEverIsIdleWithNoEntry() {
+        val r = build(listOf(e(work, t(10)), e(IDLE, t(11))))
+        assertEquals(IdleStretch(t(4), t(10), null, false, emptyList(), IdleWhy.BEFORE_FIRST), r.idle.first())
+        assertEquals(FillPlan(null, t(4), null), Recap.plan(r.idle.first().gap(), FillPart.WHOLE))
+        // Nothing at all: the whole day, which a fill closes at its end.
+        val none = build(emptyList())
+        assertEquals(listOf(IdleStretch(t(4), t(28), null, true, emptyList(), IdleWhy.BEFORE_FIRST)), none.idle)
+        assertEquals(FillPlan(null, t(4), t(28)), Recap.plan(none.idle.single().gap(), FillPart.WHOLE))
+    }
+
+    @Test
+    fun todaysShortIdleUntilNowRunsOpen() {
+        val now = t(21, 30)
+        val r = build(listOf(e(work, t(9)), e(IDLE, t(21, 10))), now = now)
+        assertTrue(r.gaps.isEmpty())
+        val s = r.idle.last()
+        assertEquals(IdleStretch(t(21, 10), now, 2L, true, emptyList(), IdleWhy.SHORT), s)
+        assertEquals(FillPlan(2L, null, now), Recap.plan(s.gap(), FillPart.WHOLE))
+        // Nothing logged yet today: from 4am (the night's idle entry) until now.
+        val idleDay = build(listOf(e(IDLE, t(1))), now = t(8))
+        assertFalse(idleDay.logged)
+        assertEquals(listOf(IdleStretch(t(4), t(8), null, true, emptyList(), IdleWhy.BEFORE_FIRST)), idleDay.idle)
+    }
+
+    @Test
+    fun backToBackIdleEntriesAreOneStretchToo() {
+        val r = build(listOf(e(work, t(9)), e(IDLE, t(10)), e(IDLE, t(10, 5)), e(IDLE, t(10, 12)), e(work, t(10, 20)), e(IDLE, t(12))))
+        val s = r.idle.single { it.why == IdleWhy.SHORT }
+        assertEquals(IdleStretch(t(10), t(10, 20), 2L, false, listOf(RecapRow.IdleRef(3, t(10, 5)), RecapRow.IdleRef(4, t(10, 12))), IdleWhy.SHORT), s)
+        assertEquals(FillPlan(2L, null, null, listOf(3L, 4L)), Recap.plan(s.gap(), FillPart.WHOLE))
+    }
 }

@@ -21,6 +21,8 @@ import com.jono.nowwidget.core.Entry
 import com.jono.nowwidget.core.FillPart
 import com.jono.nowwidget.core.FreeWrite
 import com.jono.nowwidget.core.IDLE
+import com.jono.nowwidget.core.IdleStretch
+import com.jono.nowwidget.core.IdleWhy
 import com.jono.nowwidget.core.Link
 import com.jono.nowwidget.core.LinkKind
 import com.jono.nowwidget.core.Mood
@@ -40,7 +42,9 @@ import java.util.concurrent.Executors
 /**
  * The evening recap: one diary day as a compact list, with gaps (nothing logged) and unlabelled
  * entries (✏️ Other with no words, or no place) marked. Tap one to fill it in: an activity ranked
- * by what you usually do at that time, then optional At and With chips, then Save. "How was today?"
+ * by what you usually do at that time, then optional At and With chips, then Save. Idle stretches
+ * that aren't gaps (the morning, the evening, sleep, short ones) are listed compactly: Fill flags
+ * one as a gap and opens the same filler (nothing is stored about the flag). "How was today?"
  * saves a mood for the day. Every change goes through the Store (so the exports and the hub see it),
  * on a background thread; the last change can be undone for 10 seconds.
  */
@@ -60,7 +64,7 @@ class RecapActivity : Activity() {
     private var data: Data? = null
     private var loadGen = 0
 
-    /** The row that's open for filling in: "g<from>" for a gap, "u<entry id>" for an unlabelled entry. */
+    /** The row that's open for filling in: "g<from>" for a gap, "u<entry id>" for an unlabelled entry, "i<from>" for a flagged idle stretch. */
     private var openKey: String? = null
     private var filler: Filler? = null
 
@@ -283,11 +287,18 @@ class RecapActivity : Activity() {
             !r.logged && r.rows.isEmpty() -> "Nothing logged this day."
             r.nothingToFix -> "Nothing to fix."
             else -> Recap.summary(r, "").let { s -> if (r.gaps.isEmpty() && r.unlabelled.isEmpty()) s else "$s. Tap one to fill it in." }
-        }
+        } + if (r.idle.isNotEmpty()) "\nIdle times that weren't really idle: Fill." else ""
 
         list.removeAllViews()
-        r.rows.forEach { row ->
+        // The day's rows and its idle stretches, in time order.
+        val items: List<Any> = (r.rows.map { it.from to it } + r.idle.map { it.from to it }).sortedBy { it.first }.map { it.second }
+        items.forEach { row ->
             when (row) {
+                is IdleStretch -> {
+                    val key = "i" + row.from
+                    list.addView(idleRow(row, key))
+                    if (openKey == key) list.addView(gapFiller(row.gap(), d))
+                }
                 is RecapRow.Logged -> list.addView(loggedRow(row.entry, row.from, row.to, d))
                 is RecapRow.Gap -> {
                     val key = "g" + row.from
@@ -403,6 +414,26 @@ class RecapActivity : Activity() {
         }
     }
 
+    /** An idle stretch that isn't a gap: one quiet line and a Fill chip that flags it and opens the gap filler. */
+    private fun idleRow(s: IdleStretch, key: String): LinearLayout = LinearLayout(this).apply {
+        orientation = LinearLayout.HORIZONTAL
+        gravity = Gravity.CENTER_VERTICAL
+        setPadding(dp(4), dp(2), dp(4), dp(2))
+        val why = when (s.why) {
+            IdleWhy.BEFORE_FIRST -> "before anything logged"
+            IdleWhy.AFTER_LAST -> "after the last entry"
+            IdleWhy.SLEEP -> "sleep?"
+            IdleWhy.SHORT -> "short"
+        }
+        addView(TextView(this@RecapActivity).apply {
+            text = range(s.from, s.to) + " idle · " + Fmt.dur(s.to - s.from) + " · " + why
+            textSize = 14f
+            alpha = 0.6f
+            setSingleLine(true)
+        }, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
+        addView(chip(if (openKey == key) "Close" else "Fill", openKey == key) { toggle(key) }.apply { textSize = 13f })
+    }
+
     /** A gap or unlabelled row: highlighted, tap to open or close its filler. */
     private fun markedRow(text: String, detail: String, key: String): LinearLayout = LinearLayout(this).apply {
         orientation = LinearLayout.VERTICAL
@@ -443,7 +474,10 @@ class RecapActivity : Activity() {
         extraLinks.clear()
         draw()
         val d = data ?: return
-        val row = d.recap.rows.firstOrNull { rowKey(it) == key } ?: return
+        // A flagged idle stretch is filled as a gap.
+        val row = d.recap.rows.firstOrNull { rowKey(it) == key }
+            ?: d.recap.idle.firstOrNull { "i" + it.from == key }?.gap()
+            ?: return
         bg({ loadFiller(key, row, d) }) { f ->
             if (openKey != key) return@bg
             filler = f

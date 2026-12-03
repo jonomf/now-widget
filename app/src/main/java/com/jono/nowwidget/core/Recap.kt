@@ -45,6 +45,35 @@ sealed class RecapRow {
     ) : RecapRow()
 }
 
+/** Why an idle stretch isn't one of the day's gaps. */
+enum class IdleWhy {
+    /** Before anything was logged that day (usually the morning). */
+    BEFORE_FIRST,
+    /** After the last thing logged (a past day's evening). */
+    AFTER_LAST,
+    /** Long and over the night: sleep. */
+    SLEEP,
+    /** Shorter than the minimum gap. */
+    SHORT,
+}
+
+/**
+ * An idle stretch the recap doesn't mark as a gap ([why]), which he can still flag as one and fill:
+ * [gap] is it as a gap, for the same filler and [Recap.plan]. Fields as in [RecapRow.Gap];
+ * [endsOpen]: nothing starts where it ends (it runs on past the day's end, or until now), so a fill
+ * closes it with an idle entry there and nothing after it changes.
+ */
+data class IdleStretch(
+    val from: Long,
+    val to: Long,
+    val headIdle: Long?,
+    val endsOpen: Boolean,
+    val inner: List<RecapRow.IdleRef>,
+    val why: IdleWhy,
+) {
+    fun gap(): RecapRow.Gap = RecapRow.Gap(from, to, headIdle, endsOpen, inner)
+}
+
 /** A diary day's recap: its rows and whether it has a mood yet. */
 data class DayRecap(
     val dayStart: Long,
@@ -56,6 +85,8 @@ data class DayRecap(
     val moodAt: Long,
     /** Anything non-idle was logged this day. */
     val logged: Boolean,
+    /** Idle stretches that aren't gaps, in time order: shown compactly, each can be flagged and filled. */
+    val idle: List<IdleStretch> = emptyList(),
 ) {
     val gaps: List<RecapRow.Gap> get() = rows.filterIsInstance<RecapRow.Gap>()
     val unlabelled: List<RecapRow.Unlabelled> get() = rows.filterIsInstance<RecapRow.Unlabelled>()
@@ -96,10 +127,15 @@ object Recap {
     val GAP_CHOICES = listOf(15, 30, 60)
     /** 9:30pm, as minutes after midnight. */
     const val DEFAULT_TIME = 21 * 60 + 30
+    /** Idle stretches shorter than this aren't listed for flagging (a pause while switching). */
+    const val IDLE_MIN_MS = 5L * MIN_MS
 
     private data class Seg(val entry: Entry, val from: Long, val to: Long, val last: Boolean) {
         val idle: Boolean get() = entry.activityId == IDLE
     }
+
+    /** A stretch of the day: an entry's part of it, or ([entry] null) time before the first entry. */
+    private data class Piece(val from: Long, val to: Long, val idle: Boolean, val entry: Entry?)
 
     /**
      * The recap of the diary day [dayStart, dayEnd).
@@ -135,11 +171,14 @@ object Recap {
         val busy = segs.filter { !it.idle }
         val hasMood = moments.any { it.kind == MomentKind.FEELING && it.ts >= dayStart && it.ts < dayEnd }
         val moodAt = minOf(busy.lastOrNull()?.to ?: now, now, dayEnd - 1).coerceAtLeast(dayStart)
-        if (busy.isEmpty()) return DayRecap(dayStart, dayEnd, emptyList(), !hasMood, moodAt, logged = false)
+        val minGap = maxOf(1, settings.minGapMinutes) * MIN_MS
+        if (busy.isEmpty()) {
+            val idle = idleStretches(dayStart, limit, entries, segs, null, null, minGap, today, tz)
+            return DayRecap(dayStart, dayEnd, emptyList(), !hasMood, moodAt, logged = false, idle = idle)
+        }
 
         val rangeFrom = busy.first().from
         val rangeTo = if (today) limit else busy.last().to
-        val minGap = maxOf(1, settings.minGapMinutes) * MIN_MS
         val rows = ArrayList<RecapRow>()
 
         // Non-idle entries: logged or unlabelled.
@@ -174,7 +213,57 @@ object Recap {
             i = j + 1
         }
         rows.sortWith(compareBy<RecapRow> { it.from }.thenBy { it.to })
-        return DayRecap(dayStart, dayEnd, rows, !hasMood, moodAt, logged = true)
+        val idle = idleStretches(dayStart, limit, entries, segs, rangeFrom, rangeTo, minGap, today, tz)
+        return DayRecap(dayStart, dayEnd, rows, !hasMood, moodAt, logged = true, idle = idle)
+    }
+
+    /**
+     * Every idle stretch of [IDLE_MIN_MS] or more in [dayStart, limit) that [build] doesn't make a gap
+     * of: before the first thing logged (including time before the first entry ever), after the
+     * last one on a past day, sleep, or shorter than the minimum. Back-to-back idle entries are one
+     * stretch, as for gaps. [rangeFrom]/[rangeTo]: the gap range (null when nothing was logged).
+     */
+    private fun idleStretches(
+        dayStart: Long, limit: Long, entries: List<Entry>, segs: List<Seg>, rangeFrom: Long?, rangeTo: Long?,
+        minGap: Long, today: Boolean, tz: TimeZone,
+    ): List<IdleStretch> {
+        // Time before the first entry (nothing at all was logged then) counts as idle, with no entry.
+        val firstStart = segs.firstOrNull()?.from ?: limit
+        val pieces = ArrayList<Piece>()
+        if (entries.none { it.start <= dayStart } && firstStart > dayStart) pieces.add(Piece(dayStart, minOf(firstStart, limit), true, null))
+        segs.forEach { pieces.add(Piece(it.from, it.to, it.idle, it.entry)) }
+        val out = ArrayList<IdleStretch>()
+        var i = 0
+        while (i < pieces.size) {
+            if (!pieces[i].idle) {
+                i++
+                continue
+            }
+            var j = i
+            while (j + 1 < pieces.size && pieces[j + 1].idle && pieces[j + 1].from == pieces[j].to) j++
+            val run = pieces.subList(i, j + 1)
+            i = j + 1
+            val a = run.first().from
+            val b = run.last().to
+            if (b - a < IDLE_MIN_MS) continue
+            if (rangeFrom != null && rangeTo != null) {
+                // Already a gap: the same test as [build]'s.
+                val ga = maxOf(a, rangeFrom)
+                val gb = minOf(b, rangeTo)
+                if (gb - ga >= minGap && !sleepLike(ga, gb, tz)) continue
+            }
+            val why = when {
+                rangeFrom == null || b <= rangeFrom -> IdleWhy.BEFORE_FIRST
+                rangeTo != null && a >= rangeTo && !today -> IdleWhy.AFTER_LAST
+                sleepLike(a, b, tz) -> IdleWhy.SLEEP
+                else -> IdleWhy.SHORT
+            }
+            val ids = run.mapNotNull { it.entry }
+            val headId = ids.firstOrNull { it.start == a }?.id
+            val inner = ids.filter { it.start > a && it.start < b }.map { RecapRow.IdleRef(it.id, it.start) }
+            out.add(IdleStretch(a, b, headId, endsOpen = b == limit, inner = inner, why = why))
+        }
+        return out
     }
 
     /** Longer than 6 hours and touching midnight–6am on some night: sleep, not a gap. */
