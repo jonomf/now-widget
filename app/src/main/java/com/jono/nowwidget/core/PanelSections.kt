@@ -47,6 +47,12 @@ object PanelSections {
         return shown
     }
 
+    /**
+     * Whether a check-in with feeling words [tags] (after a tap) would have nothing left: no mood,
+     * no words, no text. It's then deleted rather than left as an empty moment.
+     */
+    fun emptyAfter(m: Moment, tags: List<Long>): Boolean = m.moodId == null && tags.isEmpty() && m.text.isBlank() && m.title.isBlank()
+
     /** Tapping tag [tag]: the check-in's tags with it switched. */
     fun toggle(tags: List<Long>, tag: Long): List<Long> = if (tag in tags) tags - tag else tags + tag
 }

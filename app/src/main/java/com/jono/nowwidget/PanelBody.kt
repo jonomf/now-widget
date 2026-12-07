@@ -277,7 +277,10 @@ class PanelBody(
                 if (latest == null) {
                     Store.addMoment(a, System.currentTimeMillis(), "", "", null, listOf(t.id), cur?.id)
                 } else {
-                    Store.updateMoment(a, latest, latest.ts, latest.text, latest.moodId, PanelSections.toggle(latest.tags, t.id))
+                    val next = PanelSections.toggle(latest.tags, t.id)
+                    // The last word off a check-in with nothing else on it: it's gone, not left empty.
+                    if (PanelSections.emptyAfter(latest, next)) Store.deleteMoment(a, latest.id)
+                    else Store.updateMoment(a, latest, latest.ts, latest.text, latest.moodId, next)
                 }
                 changed()
             })

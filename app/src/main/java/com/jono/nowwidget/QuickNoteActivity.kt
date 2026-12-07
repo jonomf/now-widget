@@ -32,9 +32,29 @@ class QuickNoteActivity : Activity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        open(savedInstanceState)
+    }
+
+    /** Tapped again while open (it's singleTask): start over on what's on now. */
+    override fun onNewIntent(intent: android.content.Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        if (::dialog.isInitialized) {
+            dialog.setOnDismissListener(null)
+            dialog.dismiss()
+        }
+        open(null)
+    }
+
+    /** Never left behind, stale, for a later tap to bring back; a rotation keeps it. */
+    override fun onStop() {
+        super.onStop()
+        if (!isChangingConfigurations) finish()
+    }
+
+    private fun open(s: Bundle?) {
         val now = System.currentTimeMillis()
         val cur = Store.current(this)
-        val s = savedInstanceState
         entryId = if (s != null && s.containsKey(KEY_ENTRY)) s.getLong(KEY_ENTRY).takeIf { it >= 0 } else cur?.id
         since = Store.idleSince(this) ?: DiaryDay.start(now)
         val entry = entryId?.let { id -> if (id == cur?.id) cur else Store.entryById(this, id) }
@@ -99,19 +119,22 @@ class QuickNoteActivity : Activity() {
     /** The note as it is now (read again: the hub or the timeline may have changed it meanwhile). */
     private fun mainNow(): Moment? {
         val id = entryId
-        return if (id != null) EntryNote.main(Store.momentsOf(this, id), id, null)
-        else EntryNote.main(Store.moments(this, since, System.currentTimeMillis() + 1), null, since)
+        return if (id != null) Store.mainNote(this, id) else Store.idleNote(this, since, System.currentTimeMillis())
     }
 
     private fun save() {
-        // The entry went away while the box was open (deleted in the timeline, or from the PC):
-        // the note goes on what's on now instead.
+        // The entry went away while the box was open (deleted in the timeline, or from the PC): the
+        // words become a new note on what's on now, and no other note is changed or removed.
         val id = entryId
-        if (id != null && Store.entryById(this, id) == null) entryId = Store.current(this)?.id
+        val gone = id != null && Store.entryById(this, id) == null
+        if (gone) entryId = Store.current(this)?.id
         val text = EntryNote.clean(input.text.toString())
-        val main = mainNow()
-        when (EntryNote.save(main, text)) {
-            EntryNote.Save.CREATE -> Store.addMoment(this, System.currentTimeMillis(), "", text, null, emptyList(), entryId)
+        val main = if (gone) null else mainNow()
+        when (EntryNote.save(main, text, entryGone = gone)) {
+            EntryNote.Save.CREATE -> {
+                Store.addMoment(this, System.currentTimeMillis(), "", text, null, emptyList(), entryId)
+                if (gone) Toast.makeText(this, "That activity was removed, so the note went on what's on now", Toast.LENGTH_LONG).show()
+            }
             EntryNote.Save.UPDATE -> Store.updateMoment(this, main!!, main.ts, text, null, emptyList())
             EntryNote.Save.DELETE -> {
                 Store.deleteMoment(this, main!!.id)

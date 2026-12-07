@@ -22,7 +22,6 @@ import com.jono.nowwidget.core.Act
 import com.jono.nowwidget.core.CheckInFlow
 import com.jono.nowwidget.core.DiaryDay
 import com.jono.nowwidget.core.Entry
-import com.jono.nowwidget.core.EntryNote
 import com.jono.nowwidget.core.Moment
 import com.jono.nowwidget.core.FlowCell
 import com.jono.nowwidget.core.FlowControl
@@ -251,11 +250,8 @@ object WidgetRenderer {
     }
 
     /** The note on what's on now, or on the idle stretch (since it began, or since 4am). */
-    fun mainNote(ctx: Context, cur: Entry?, idleSince: Long?, now: Long): Moment? {
-        if (cur != null) return EntryNote.main(Store.momentsOf(ctx, cur.id), cur.id, null)
-        val since = idleSince ?: DiaryDay.start(now)
-        return EntryNote.main(Store.moments(ctx, since, now + 1), null, since)
-    }
+    fun mainNote(ctx: Context, cur: Entry?, idleSince: Long?, now: Long): Moment? =
+        if (cur != null) Store.mainNote(ctx, cur.id) else Store.idleNote(ctx, idleSince ?: DiaryDay.start(now), now)
 
     private fun flowOptions(ctx: Context, flow: FlowState, links: List<Link>, scores: Map<Long, Double>): List<FlowOption> {
         return CheckInFlow.options(
@@ -383,12 +379,13 @@ object WidgetRenderer {
 
     /**
      * The strips' 📝 / ＋ column ([on]: 3×1 and wider, outside the flow): 📝 opens the note on what
-     * you're doing straight to typing (lit when it has one), ＋ says what you're doing. It stands in
-     * for the head's 📝 (the check-in box), which comes back wherever the column is hidden.
+     * you're doing straight to typing (lit when it has one), ＋ says what you're doing. The head's
+     * check-in button (mood, feeling words, past check-ins) stays, shown as 🙂 beside it.
      */
     private fun quick(ctx: Context, rv: RemoteViews, s: Snapshot, on: Boolean) {
         rv.setViewVisibility(R.id.quick, if (on) View.VISIBLE else View.GONE)
-        rv.setViewVisibility(R.id.btn_note, if (on) View.GONE else View.VISIBLE)
+        // The head's button stays the check-in box; beside the column's 📝 it's 🙂, so there's one 📝.
+        rv.setTextViewText(R.id.btn_note, if (on) "🙂" else "📝")
         if (!on) return
         rv.setInt(R.id.btn_quick_note, "setBackgroundResource", if (s.note != null) R.drawable.slot_on else R.drawable.slot_off)
         rv.setOnClickPendingIntent(R.id.btn_quick_note, openQuickNote(ctx))

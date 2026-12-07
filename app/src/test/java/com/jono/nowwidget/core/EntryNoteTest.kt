@@ -84,4 +84,36 @@ class EntryNoteTest {
         assertEquals("with [[Taehyun Kim|Tae]]" to 24, NoteLinks.complete("with [[ta", 9, "[[Taehyun Kim|Tae]]"))
         assertNull(NoteLinks.complete("plain", 5, "[[x]]"))
     }
+
+    @Test
+    fun aBlankNoteIsNeverTheMainNote() {
+        val ms = listOf(note(1, 100, 7, "real words"), note(2, 200, 7, "  \n "), note(3, 300, 7, ""))
+        assertEquals(1L, EntryNote.main(ms, 7, null)!!.id)
+        assertFalse(EntryNote.isPlain(ms[1]))
+        // A former feeling with its mood and words taken off and words left is a note again.
+        val former = Moment(4, 400, MomentKind.NOTE, "", "sunny", null, 7)
+        assertEquals(4L, EntryNote.main(ms + former, 7, null)!!.id)
+    }
+
+    @Test
+    fun whenTheEntryWentAwaySaveOnlyEverMakesANewNote() {
+        val other = note(1, 100, 8, "someone else's note")
+        assertEquals(EntryNote.Save.CREATE, EntryNote.save(other, "new words", entryGone = true))
+        assertEquals(EntryNote.Save.CREATE, EntryNote.save(null, "new words", entryGone = true))
+        // Never an update or a delete of a note that isn't the box's.
+        assertEquals(EntryNote.Save.NONE, EntryNote.save(other, "", entryGone = true))
+        // Same words as that other note: still a new note of the box's own, never "unchanged".
+        assertEquals(EntryNote.Save.CREATE, EntryNote.save(other, "someone else's note", entryGone = true))
+    }
+
+    @Test
+    fun markedMainNotesWinOverTheDaysOwn() {
+        // An entry past 4am: its real note is on the next day, so today's isn't the main one.
+        val ms = listOf(
+            DayMoment(100, MomentKind.NOTE, 1, text = "earlier", main = false),
+            DayMoment(200, MomentKind.NOTE, 2, text = "this one", main = true),
+            DayMoment(300, MomentKind.NOTE, 2, text = "extra", main = false),
+        )
+        assertEquals(mapOf(2L to 1), EntryNote.mainIndexes(ms))
+    }
 }

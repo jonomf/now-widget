@@ -15,6 +15,7 @@ import com.jono.nowwidget.core.NoteFile
 import com.jono.nowwidget.core.NoteFolder
 import com.jono.nowwidget.core.WriteTarget
 import com.jono.nowwidget.core.DayMoment
+import com.jono.nowwidget.core.EntryNote
 import com.jono.nowwidget.core.DayAct
 import com.jono.nowwidget.core.DaySpan
 import com.jono.nowwidget.core.Together
@@ -276,6 +277,10 @@ object ObsidianExport {
                     .map { DayAct(it.id, it.name, it.emoji, it.group) },
             )
         }
+        // Each entry's note (its description) is decided over the whole entry, since one running
+        // past 4am may have a later note on the next day; only entries with a note today are looked at.
+        val mains: Set<Long> = moments.filter { EntryNote.isPlain(it) && it.id !in imported }.mapNotNull { it.entryId }.toSet()
+            .mapNotNull { Store.mainNote(ctx, it)?.id }.toSet()
         val dayMoments = moments.map { mo ->
             val mood = mo.moodId?.let { lk.moods[it] }
             DayMoment(
@@ -290,6 +295,7 @@ object ObsidianExport {
                 text = mo.text,
                 imported = mo.id in imported,
                 tracker = if (mo.isReading) Trackers.label(mo.trackerId?.let { lk.trackers[it] }, mo.value, mo.amount) else "",
+                main = mo.id in mains,
             )
         }
         val health = Store.dayHealth(ctx, dayStart, 1, now).firstOrNull()

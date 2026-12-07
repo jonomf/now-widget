@@ -19,6 +19,7 @@ import com.jono.nowwidget.core.Daylio
 import com.jono.nowwidget.core.DaylioData
 import com.jono.nowwidget.core.DiaryDay
 import com.jono.nowwidget.core.Entry
+import com.jono.nowwidget.core.EntryNote
 import com.jono.nowwidget.core.FeelingTag
 import com.jono.nowwidget.core.FlowSettings
 import com.jono.nowwidget.core.FreeWrite
@@ -1983,6 +1984,17 @@ object Store {
     fun clearExportState(ctx: Context) {
         db(ctx).execSQL("DELETE FROM export_state WHERE target = ?", arrayOf<Any>(OBSIDIAN))
     }
+
+    /** The note on entry [entryId] (its description, see core/EntryNote.kt); imported moments never count. */
+    fun mainNote(ctx: Context, entryId: Long): Moment? {
+        val ms = momentsOf(ctx, entryId)
+        if (ms.isEmpty()) return null
+        return EntryNote.main(ms, entryId, null, importedMomentIds(ctx, ms.first().ts, ms.last().ts + 1))
+    }
+
+    /** The idle stretch's note: the latest loose plain note in [since, now]. */
+    fun idleNote(ctx: Context, since: Long, now: Long): Moment? =
+        EntryNote.main(moments(ctx, since, now + 1), null, since, importedMomentIds(ctx, since, now + 1))
 
     /** Ids of the moments in [from, to) that came from a Daylio import. */
     fun importedMomentIds(ctx: Context, from: Long, to: Long): Set<Long> {

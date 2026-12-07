@@ -9,9 +9,10 @@ package com.jono.nowwidget.core
  */
 object EntryNote {
 
-    /** A plain note: the kind that can be an entry's description. */
+    /** A plain note with words: the kind that can be an entry's description (same rule as the export's). */
     fun isPlain(m: Moment): Boolean =
-        m.kind == MomentKind.NOTE && m.trackerId == null && m.moodId == null && m.tags.isEmpty() && m.title.isBlank()
+        m.kind == MomentKind.NOTE && m.trackerId == null && m.moodId == null && m.tags.isEmpty() && m.title.isBlank() &&
+            clean(m.text).isNotEmpty()
 
     /**
      * The main note: the latest plain note (by time, then id) on entry [entryId]; when idle (null),
@@ -28,10 +29,13 @@ object EntryNote {
      * What saving [text] does to the main note [main] (as it is now, read again at save time):
      * nothing to nothing is nothing; new words make one; changed words update it in place (same
      * time); emptied, it's deleted. Whitespace around the words doesn't count.
+     * [entryGone]: the entry the box was opened for went away meanwhile, so [main] is some other
+     * entry's note: never touch it; words only ever make a new note (on what's on now).
      */
-    fun save(main: Moment?, text: String): Save {
+    fun save(main: Moment?, text: String, entryGone: Boolean = false): Save {
         val t = clean(text)
         return when {
+            entryGone -> if (t.isEmpty()) Save.NONE else Save.CREATE
             main == null -> if (t.isEmpty()) Save.NONE else Save.CREATE
             t.isEmpty() -> Save.DELETE
             t == clean(main.text) -> Save.NONE
@@ -44,9 +48,15 @@ object EntryNote {
     /**
      * For the (now) note: the main note of each entry among [moments] (in their order: by time,
      * then id), as the index of that moment in the list. A plain note with words only; imported ones
-     * and those on no entry don't count.
+     * and those on no entry don't count. When the caller marked moments with [DayMoment.main]
+     * (decided over the whole entry, which may run past this diary day), that marking is used.
      */
     fun mainIndexes(moments: List<DayMoment>): Map<Long, Int> {
+        if (moments.any { it.main != null }) {
+            val marked = HashMap<Long, Int>()
+            moments.forEachIndexed { i, m -> if (m.main == true && m.entryId != null && isPlain(m)) marked[m.entryId] = i }
+            return marked
+        }
         val out = HashMap<Long, Int>()
         val best = HashMap<Long, Long>()
         moments.forEachIndexed { i, m ->

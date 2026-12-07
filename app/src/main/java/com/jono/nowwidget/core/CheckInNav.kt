@@ -5,13 +5,23 @@ package com.jono.nowwidget.core
  * day's moments (oldest first); a position equal to the list size is the blank new check-in.
  */
 object CheckInNav {
-    enum class Save { NONE, CREATE, UPDATE, ASK_DELETE }
+    /**
+     * [SPLIT]: a mood or feeling words added to the entry's note (a plain note, see [EntryNote]): the
+     * note stays a note (its words saved by [EntryNote.save]) and the feeling is a new check-in.
+     */
+    enum class Save { NONE, CREATE, UPDATE, ASK_DELETE, SPLIT }
 
     /** Oldest first, so ‹ and › follow the day. */
     fun order(moments: List<Moment>): List<Moment> = moments.sortedWith(compareBy({ it.ts }, { it.id }))
 
     /** The newest moment, or the blank new check-in (position 0 = size) when there is none. */
     fun openAt(size: Int): Int = if (size > 0) size - 1 else 0
+
+    /**
+     * Where the box opens in [moments] (oldest first): the newest one that isn't a plain note (an
+     * entry's note is edited in the note box), else the blank new check-in (position = size).
+     */
+    fun openOn(moments: List<Moment>): Int = moments.indexOfLast { !EntryNote.isPlain(it) }.takeIf { it >= 0 } ?: moments.size
 
     /** The position before [pos] in a list of [size], or null at the oldest. */
     fun prev(pos: Int, size: Int): Int? = if (pos <= 0) null else minOf(pos, size) - 1
@@ -35,6 +45,7 @@ object CheckInNav {
     fun saveAction(loaded: Moment?, moodId: Long?, tags: Collection<Long>, text: String, stepping: Boolean): Save {
         if (!changed(loaded, moodId, tags, text)) return Save.NONE
         if (loaded == null) return Save.CREATE
+        if (EntryNote.isPlain(loaded) && (moodId != null || tags.isNotEmpty())) return Save.SPLIT
         if (isEmpty(moodId, tags, text) && loaded.title.isBlank()) return if (stepping) Save.NONE else Save.ASK_DELETE
         return Save.UPDATE
     }

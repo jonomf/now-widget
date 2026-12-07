@@ -66,4 +66,18 @@ class CheckInNavTest {
         assertEquals("New check-in", CheckInNav.header(null, "3:15 PM"))
         assertEquals("Editing 3:15 PM check-in", CheckInNav.header(m(1, 1), "3:15 PM"))
     }
+
+    @Test
+    fun theBoxNeverOpensOnOrTurnsTheEntrysNote() {
+        val note = m(1, 100, "painting the fence")
+        val feeling = Moment(2, 50, MomentKind.FEELING, "", "", 3L, null)
+        assertEquals(0, CheckInNav.openOn(listOf(feeling, note)))       // the feeling, not the later note
+        assertEquals(1, CheckInNav.openOn(listOf(note)))                // only a note: a new check-in
+        assertEquals(0, CheckInNav.openOn(emptyList()))
+        // A mood or a feeling word on the note: a new feeling, the note stays a note.
+        assertEquals(Save.SPLIT, CheckInNav.saveAction(note, 3L, emptyList(), "painting the fence", false))
+        assertEquals(Save.SPLIT, CheckInNav.saveAction(note, null, listOf(4L), "painting", true))
+        // Words alone are still an update of the note.
+        assertEquals(Save.UPDATE, CheckInNav.saveAction(note, null, emptyList(), "painting", false))
+    }
 }

@@ -54,6 +54,11 @@ data class DayMoment(
     val imported: Boolean = false,
     /** A tracker reading, as text ("😴 Woke", "🚶 Walk · 30 min"); blank for notes and feelings. */
     val tracker: String = "",
+    /**
+     * Its entry's main note (see [EntryNote]), decided over the whole entry; null: not decided, so
+     * the day's own moments decide (an entry running past 4am may have a later note on the next day).
+     */
+    val main: Boolean? = null,
 )
 
 /** Everything one diary day's note is made from. [month] is 1–12. */

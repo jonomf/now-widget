@@ -12,6 +12,7 @@ import android.widget.TextView
 import android.widget.Toast
 import com.jono.nowwidget.core.CheckInNav
 import com.jono.nowwidget.core.DiaryDay
+import com.jono.nowwidget.core.EntryNote
 import com.jono.nowwidget.core.MomentKind
 import com.jono.nowwidget.core.FreeWrite
 import com.jono.nowwidget.core.LinkKind
@@ -22,7 +23,8 @@ import com.jono.nowwidget.core.Moment
  * feeling tags, where and what context, and a note (type or tap the keyboard's mic). Any one of
  * them alone is fine. Works while nothing is on, too: then it's a moment of its own.
  *
- * It opens on today's latest check-in to edit (Save updates it); Clear or › past the newest starts
+ * It opens on today's latest check-in to edit (Save updates it), never on the entry's note (that's
+ * the note box's; a mood or feeling words added while stepping onto it make a new check-in); Clear or › past the newest starts
  * a new one, and ‹ › step through today's. Unsaved edits are saved before stepping or clearing.
  */
 class NoteActivity : Activity() {
@@ -71,7 +73,7 @@ class NoteActivity : Activity() {
         } else if (fromFlow) {
             null
         } else {
-            moments.getOrNull(CheckInNav.openAt(moments.size))
+            moments.getOrNull(CheckInNav.openOn(moments))
         }
         form.load(loaded)
         if (saved) {
@@ -216,7 +218,22 @@ class NoteActivity : Activity() {
                 Store.updateMoment(this, l!!, l.ts, text, form.moodId, form.tags)
                 WidgetRenderer.refresh(this)
             }
+            CheckInNav.Save.SPLIT -> {
+                split(l!!, text)
+                WidgetRenderer.refresh(this)
+            }
             else -> {}
+        }
+    }
+
+    /**
+     * A mood or feeling words added while on the entry's note: the note stays a note (with any new
+     * words; emptied, it's left as it was) and the feeling is a new check-in at the note's time.
+     */
+    private fun split(note: Moment, text: String) {
+        Store.addMoment(this, note.ts, "", "", form.moodId, form.tags, note.entryId)
+        if (EntryNote.save(note, text) == EntryNote.Save.UPDATE) {
+            Store.updateMoment(this, note, note.ts, EntryNote.clean(text), null, emptyList())
         }
     }
 
@@ -250,7 +267,7 @@ class NoteActivity : Activity() {
                 Store.deleteMoment(this, l.id)
                 WidgetRenderer.refresh(this)
                 reload()
-                show(moments.getOrNull(CheckInNav.openAt(moments.size)))
+                show(moments.getOrNull(CheckInNav.openOn(moments)))
             }
             .show()
     }
@@ -277,6 +294,10 @@ class NoteActivity : Activity() {
             }
             CheckInNav.Save.UPDATE -> {
                 Store.updateMoment(this, l!!, l.ts, text, form.moodId, form.tags)
+                changed = true
+            }
+            CheckInNav.Save.SPLIT -> {
+                split(l!!, text)
                 changed = true
             }
             CheckInNav.Save.ASK_DELETE -> {

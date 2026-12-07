@@ -61,4 +61,14 @@ class PanelSectionsTest {
         assertEquals(listOf(1L, 3L), PanelSections.toggle(listOf(1L, 2L, 3L), 2L))
         assertEquals(listOf(1L, 4L), PanelSections.toggle(listOf(1L), 4L))
     }
+
+    @Test
+    fun theLastFeelingWordOffAnEmptyCheckInDeletesIt() {
+        val onlyTags = Moment(1, 100, MomentKind.FEELING, "", "", null, 7, listOf(5L))
+        assertEquals(true, PanelSections.emptyAfter(onlyTags, PanelSections.toggle(onlyTags.tags, 5L)))
+        assertEquals(false, PanelSections.emptyAfter(onlyTags, PanelSections.toggle(onlyTags.tags, 6L)))
+        // A mood or words keep it.
+        assertEquals(false, PanelSections.emptyAfter(onlyTags.copy(moodId = 2L), emptyList()))
+        assertEquals(false, PanelSections.emptyAfter(onlyTags.copy(text = "sunny"), emptyList()))
+    }
 }
