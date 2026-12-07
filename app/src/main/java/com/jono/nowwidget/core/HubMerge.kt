@@ -139,7 +139,7 @@ object HubMerge {
     }
 
     /** What an activity's `parents` become here ([ids], local rows) and what wasn't taken ([kept]). */
-    data class Parents(val ids: List<Long>, val kept: List<String>)
+    data class Parents(val ids: List<Long>, val kept: List<String>, val loop: Boolean = false)
 
     /**
      * An activity record's `parents` (the activities it counts toward), for the phone's row [child]
@@ -162,7 +162,7 @@ object HubMerge {
         val ok = Categories.allowed(child, wanted, graph)
         if (ok.size < wanted.distinct().size) {
             kept.add("kept what $name counts toward (the new choice would loop)")
-            return Parents(have.sorted(), kept)
+            return Parents(have.sorted(), kept, loop = true)
         }
         return Parents(ok.sorted(), kept)
     }

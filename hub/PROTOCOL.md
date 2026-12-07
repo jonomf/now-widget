@@ -70,8 +70,9 @@ deletion archives), a link that's a vault note keeps its `title`, a tracker with
 `kind` and `unit`, an existing tracker keeps its `preset`, a new tracker gets a `preset` only if no
 tracker has it yet, and a new record whose name is already taken on the phone isn't taken in. An
 activity's `parents` are taken after every record of the batch (so a parent made in the same sync
-is found): ids the phone doesn't have are left out, and a choice that would make a loop keeps the
-phone's parents; either way the phone sends its version back. Moods and feeling words are made on
+is found), oldest version first; one that would make a loop is tried again after the others (another
+record of the batch may undo it). Ids the phone doesn't have are left out, and a choice that still
+loops keeps the phone's parents; either way the phone sends its version back. Moods and feeling words are made on
 the phone only.
 
 Unknown keys: both devices ignore a key they don't know. Builds from before categories (phone build

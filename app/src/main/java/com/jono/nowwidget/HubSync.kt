@@ -9,6 +9,7 @@ import android.content.Context
 import com.jono.nowwidget.core.Act
 import com.jono.nowwidget.core.DiaryDay
 import com.jono.nowwidget.core.Entry
+import com.jono.nowwidget.core.HubActParents
 import com.jono.nowwidget.core.HubDayNotes
 import com.jono.nowwidget.core.HubJson
 import com.jono.nowwidget.core.HubMerge
@@ -504,11 +505,8 @@ object HubSync {
     /** What [apply] did: how many records it took in or not, what it kept back, and whether to send this phone's versions back. */
     private class Taken(var applied: Int = 0, var skipped: Int = 0, val kept: ArrayList<String> = ArrayList(), var resend: Boolean = false) {
         /** Activities taken in whose `parents` are set after every record is in ([finishActs]), so a parent made in the same run is found. */
-        val acts = ArrayList<PendingAct>()
+        val acts = ArrayList<HubActParents.Pending>()
     }
-
-    /** An activity record taken in, its local row and what its merge kept back, waiting for its parents. */
-    private class PendingAct(val gid: String, val id: Long, val v: Long, val alias: Boolean, val r: Map<String, Any?>, val kept: List<String>)
 
     /** Applies the newest version of each record from other devices. */
     private fun apply(ctx: Context, ids: Ids, incoming: List<Map<String, Any?>>): Taken {
@@ -555,26 +553,29 @@ object HubSync {
      * version goes back out.
      */
     private fun finishActs(ctx: Context, ids: Ids, taken: Taken) {
-        for (p in taken.acts) try {
-            val acts = Store.allActs(ctx)
-            val act = acts.firstOrNull { it.id == p.id } ?: continue
-            val graph = Store.actParents(ctx)
-            val have = graph[p.id] ?: emptySet()
-            val known = acts.map { it.id }.toSet()
-            val res = HubMerge.parents(p.id, act.name, have, p.r, { g -> ids.local(HubRecords.ACT, g)?.takeIf { it in known } }, graph)
-            if (res.ids.toSet() != have) Store.setParents(ctx, p.id, res.ids)
-            val rec = actRec(ids, p.gid, act, Store.actParents(ctx))
-            val kept = p.kept + res.kept
-            val same = kept.isEmpty() && HubMerge.same(rec, p.r)
-            val row = Store.HubRow(p.gid, HubRecords.ACT, p.id, if (p.alias) HubMerge.ALIAS else "", if (same) HubRecords.hash(rec) else "", p.v)
-            Store.saveHubRows(ctx, listOf(row))
-            ids.remember(row)
-            if (!same) taken.resend = true
-            taken.kept.addAll(kept)
+        if (taken.acts.isEmpty()) return
+        try {
+            val res = HubActParents.finish(taken.acts, object : HubActParents.Store {
+                override fun act(id: Long) = Store.allActs(ctx).firstOrNull { it.id == id }
+                override fun known() = Store.allActs(ctx).map { it.id }.toSet()
+                override fun parents() = Store.actParents(ctx)
+                override fun setParents(child: Long, ids: List<Long>) { Store.setParents(ctx, child, ids) }
+                override fun record(gid: String, id: Long): Map<String, Any?> = actRec(ids, gid, act(id)!!, Store.actParents(ctx))
+                override fun save(row: HubActParents.Row) { saveActRow(ctx, ids, row) }
+                override fun resolve(gid: String) = ids.local(HubRecords.ACT, gid)
+            })
+            if (res.resend) taken.resend = true
+            taken.kept.addAll(res.kept)
         } catch (e: Exception) {
-            // Its row is mapped with no hash: the phone's version goes out next run.
-            HubPrefs.setError(ctx, "Couldn't take in what ${p.gid} counts toward: ${e.message ?: e.javaClass.simpleName}")
+            // The rows keep their provisional version: the records are taken in again next run.
+            HubPrefs.setError(ctx, "Couldn't take in what activities count toward: ${e.message ?: e.javaClass.simpleName}")
         }
+    }
+
+    private fun saveActRow(ctx: Context, ids: Ids, row: HubActParents.Row) {
+        val r = Store.HubRow(row.gid, HubRecords.ACT, row.id, if (row.alias) HubMerge.ALIAS else "", row.hash, row.v)
+        Store.saveHubRows(ctx, listOf(r))
+        ids.remember(r)
     }
 
     /**
@@ -633,10 +634,12 @@ object HubSync {
                 id = Store.hubPutAct(ctx, have?.id, m.row)
                 val act = Store.allActs(ctx).firstOrNull { it.id == id } ?: return false
                 if (!del) {
-                    // Mapped now, so entries in this run find it; its parents and its hash come once
-                    // every record is in (finishActs), so a parent made in the same run is found.
-                    remember(id, "")
-                    taken.acts.add(PendingAct(gid, id, v, alias, r, m.kept))
+                    // Mapped now, so entries in this run find it, with the phone's hash and its previous
+                    // version: cut short here, nothing is resent and the record is taken in again.
+                    // Its parents, hash and version come once every record is in (finishActs).
+                    val phone = actRec(ids, gid, act, Store.actParents(ctx))
+                    saveActRow(ctx, ids, HubActParents.provisional(gid, id, alias, HubRecords.hash(phone), ids.rows[gid]?.v ?: 0L))
+                    taken.acts.add(HubActParents.Pending(gid, id, v, alias, r, m.kept))
                     return true
                 }
                 rec = actRec(ids, gid, act, Store.actParents(ctx))

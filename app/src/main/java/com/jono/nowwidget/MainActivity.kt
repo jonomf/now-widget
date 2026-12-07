@@ -358,39 +358,57 @@ class MainActivity : Activity() {
         }
     }
 
+    /** Bumped on each draw, so a slow count that finishes after a newer one is dropped. */
+    private var catGen = 0
+
     /**
      * Time per category (an activity others count toward) in the chosen period: the union of every
-     * entry that counts toward it, so "Bike + Commute" and overlaps never count twice. Categories with
-     * no time are listed after.
+     * entry that counts toward it, so "Bike + Commute" and overlaps never count twice. Counted off the
+     * main thread (a month is thousands of stretches). Archived categories aren't listed (their time
+     * still counts toward their own parents); categories with no time are listed after.
      */
     private fun drawCategories(now: Long) {
-        catStats.removeAllViews()
+        val gen = ++catGen
         val today = Fmt.today()
         if (catPeriod == 2 && rangeFrom == 0L) catPeriod = 0
-        val from = when (catPeriod) {
+        val period = catPeriod
+        val from = when (period) {
             0 -> Categories.weekStart(today)
             1 -> Categories.monthStart(today)
             else -> rangeFrom
         }
-        val to = if (catPeriod == 2) minOf(DiaryDay.add(rangeTo, 1), now) else now
-        val last = if (catPeriod == 2) rangeTo else today
-        catStats.addView(note(Fmt.day(from) + (if (last > from) " – " + (if (last == today) "today" else Fmt.day(last)) else "")))
-        val parents = Store.actParents(this)
-        val cats = Categories.withChildren(parents)
-        if (cats.isEmpty()) {
-            catStats.addView(note("None yet. In Customize → Activities, open one and tick what it counts toward (say Bike → Exercise, Train → Commute). A category can be an activity with no button."))
-            return
-        }
-        val acts = Store.allActs(this).associateBy { it.id }
-        val spans = if (to > from) Store.spans(this, from, to) else emptyList()
-        val totals = Categories.categoryTotals(spans.map { Categories.piece(it) }, parents, from, to)
-        val clock = Together.clockTotal(spans)
-        val named = cats.mapNotNull { id -> acts[id]?.let { id to it } }
-        named.filter { (totals[it.first] ?: 0L) > 0L }
-            .sortedWith(compareByDescending<Pair<Long, com.jono.nowwidget.core.Act>> { totals[it.first] ?: 0L }.thenBy { it.second.name.lowercase() })
-            .forEach { (id, a) -> catStats.addView(statRow(a.emoji + " " + a.name, totals[id] ?: 0L, clock, a.color)) }
-        val none = named.filter { (totals[it.first] ?: 0L) == 0L }.map { it.second.name }.sorted()
-        if (none.isNotEmpty()) catStats.addView(note("No time yet: " + none.joinToString(", ")))
+        val to = if (period == 2) minOf(DiaryDay.add(rangeTo, 1), now) else now
+        val last = if (period == 2) rangeTo else today
+        val title = Fmt.day(from) + (if (last > from) " – " + (if (last == today) "today" else Fmt.day(last)) else "")
+        if (catStats.childCount == 0) catStats.addView(note(title))
+        val app = applicationContext
+        Thread {
+            val views: List<() -> android.view.View> = try {
+                val parents = Store.actParents(app)
+                val acts = Store.allActs(app).associateBy { it.id }
+                val cats = Categories.withChildren(parents).mapNotNull { acts[it] }.filter { !it.archived }
+                if (cats.isEmpty()) {
+                    listOf({ note(title) }, { note("None yet. In Customize → Activities, open one and tick what it counts toward (say Bike → Exercise, Train → Commute). A category can be an activity with no button.") })
+                } else {
+                    val spans = if (to > from) Store.spans(app, from, to) else emptyList()
+                    val totals = Categories.categoryTotals(spans.map { Categories.piece(it) }, parents, from, to)
+                    val clock = Together.clockTotal(spans)
+                    val withTime = cats.filter { (totals[it.id] ?: 0L) > 0L }
+                        .sortedWith(compareByDescending<com.jono.nowwidget.core.Act> { totals[it.id] ?: 0L }.thenBy { it.name.lowercase() })
+                    val none = cats.filter { (totals[it.id] ?: 0L) == 0L }.map { it.name }.sorted()
+                    listOf<() -> android.view.View>({ note(title) }) +
+                        withTime.map { a -> { statRow(a.emoji + " " + a.name, totals[a.id] ?: 0L, clock, a.color) } } +
+                        (if (none.isEmpty()) emptyList() else listOf({ note("No time yet: " + none.joinToString(", ")) }))
+                }
+            } catch (e: Exception) {
+                listOf({ note("Couldn't count categories: " + (e.message ?: e.javaClass.simpleName)) })
+            }
+            runOnUiThread {
+                if (gen != catGen || isFinishing || isDestroyed) return@runOnUiThread
+                catStats.removeAllViews()
+                views.forEach { catStats.addView(it()) }
+            }
+        }.start()
     }
 
     private fun drawStats(now: Long) {

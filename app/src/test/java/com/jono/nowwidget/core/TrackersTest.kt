@@ -237,4 +237,18 @@ class TrackersTest {
         assertEquals("a weight with the same time: the later reading", "Weight 170 lb",
             Tallies.line(all, listOf(r(20, 5, weightPreset, amount = 171.0), r(21, 5, weightPreset, amount = 170.0))))
     }
+
+    @Test
+    fun moveIsMoveAndWhatCountsTowardItWithOverlapsOnce() {
+        val m = 60_000L
+        // Move 5 with Bike 1 → Move and Run 2 → Jog 3 → Move; Work 9 not.
+        val parents = mapOf(1L to setOf(5L), 2L to setOf(3L), 3L to setOf(5L), 9L to setOf(8L))
+        assertEquals(setOf(5L, 1L, 2L, 3L), Exercise.moveActs(5L, parents))
+        assertEquals(emptySet<Long>(), Exercise.moveActs(null, parents))
+        // Bike 0–30 and a Move entry overlapping it 20–40 (from two devices): 40 minutes, not 50.
+        assertEquals(40 * m, Exercise.ms(listOf(0L to 30 * m, 20 * m to 40 * m), emptyList()))
+        assertEquals(listOf(0L to 40 * m, 50 * m to 60 * m), Exercise.merge(listOf(50 * m to 60 * m, 20 * m to 40 * m, 0L to 30 * m, 5L to 5L)))
+        // A reading inside the merged stretch adds nothing; one outside adds its minutes.
+        assertEquals(50 * m, Exercise.ms(listOf(0L to 30 * m, 20 * m to 40 * m), listOf(35 * m to 15.0, 90 * m to 10.0)))
+    }
 }

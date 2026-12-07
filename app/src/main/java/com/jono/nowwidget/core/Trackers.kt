@@ -324,13 +324,30 @@ object Sleep {
  * so its minutes aren't counted again.
  */
 object Exercise {
-    /** [moveSpans]: [from, to) of Move that day; [readings]: (time, minutes or null). Total ms. */
+    /**
+     * [moveSpans]: [from, to) of Move that day (Move and whatever counts toward it, so stretches may
+     * overlap: they're merged first and count once); [readings]: (time, minutes or null). Total ms.
+     */
     fun ms(moveSpans: List<Pair<Long, Long>>, readings: List<Pair<Long, Double?>>): Long {
-        val move = moveSpans.sumOf { maxOf(0L, it.second - it.first) }
+        val move = merge(moveSpans).sumOf { it.second - it.first }
         val extra = readings.filter { (ts, _) -> moveSpans.none { ts >= it.first && ts <= it.second } }
             .sumOf { (_, min) -> ((min ?: 0.0) * 60_000.0).toLong().coerceAtLeast(0L) }
         return move + extra
     }
+
+    /** Overlapping or touching stretches as one, oldest first; empty ones dropped. */
+    fun merge(spans: List<Pair<Long, Long>>): List<Pair<Long, Long>> {
+        val out = ArrayList<Pair<Long, Long>>()
+        spans.filter { it.second > it.first }.sortedBy { it.first }.forEach { s ->
+            val last = out.lastOrNull()
+            if (last != null && s.first <= last.second) out[out.size - 1] = last.first to maxOf(last.second, s.second) else out.add(s)
+        }
+        return out
+    }
+
+    /** The activities that are Move: the Move activity and everything that counts toward it ([Categories.descendants]). */
+    fun moveActs(move: Long?, parents: Map<Long, Set<Long>>): Set<Long> =
+        if (move == null) emptySet() else setOf(move) + Categories.descendants(move, parents)
 
     /** Whether the day had any exercise: Move ran, or any Exercise reading. */
     fun did(moveSpans: List<Pair<Long, Long>>, readings: List<Pair<Long, Double?>>): Boolean =

@@ -171,6 +171,8 @@ class CategoriesTest {
         assertEquals("ties by name", "Body 1h · Exercise 1h", Categories.line(mapOf(exercise to 60 * m, body to 60 * m), names::get))
         assertNull(Categories.line(emptyMap(), names::get))
         assertNull("unknown ids are left out", Categories.line(mapOf(99L to 60 * m), names::get))
+        // Archived categories and the Move activity are hidden; their time still went to their parents.
+        assertEquals("Body 1h 20m", Categories.line(mapOf(exercise to 80 * m, body to 80 * m, commute to 45 * m), names::get, hide = setOf(exercise, commute)))
     }
 
     @Test

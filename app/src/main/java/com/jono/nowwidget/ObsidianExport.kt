@@ -238,6 +238,8 @@ object ObsidianExport {
         val trackers = Store.allTrackers(ctx).associateBy { it.id }
         /** What each activity counts toward (categories). */
         val parents: Map<Long, Set<Long>> = Store.actParents(ctx)
+        /** The Move activity: its time has the note's own Exercise line, so it's left out of the categories line. */
+        val moveRole: Long? = Store.moveRole(ctx)
         val runningId: Long? = Store.current(ctx)?.id
 
         /** Link title to the title of the note it's bound to by alias. */
@@ -294,7 +296,8 @@ object ObsidianExport {
         return DayData(
             y, m, d, daySpans, dayMoments, TimeZone.getDefault(), lk.notes, health?.sleep, health?.exerciseMs,
             tallies = Store.dayTallies(ctx, dayStart, lk.trackers),
-            categories = Categories.line(Categories.categoryTotals(spans.map { Categories.piece(it) }, lk.parents, dayStart, end)) { lk.acts[it]?.name },
+            categories = Categories.line(Categories.categoryTotals(spans.map { Categories.piece(it) }, lk.parents, dayStart, end), { lk.acts[it]?.name },
+                hide = lk.acts.values.filter { it.archived }.map { it.id }.toSet() + listOfNotNull(lk.moveRole)),
         )
     }
 

@@ -74,11 +74,11 @@ object Categories {
         parents.entries.flatMap { (c, ps) -> ps.filter { it != c } }.toSet()
 
     /** What one entry's activities count toward: each of them and all their ancestors. Idle never counts. */
-    fun covered(acts: Collection<Long>, parents: Map<Long, Set<Long>>): Set<Long> {
+    fun covered(acts: Collection<Long>, parents: Map<Long, Set<Long>>, cache: MutableMap<Long, Set<Long>>? = null): Set<Long> {
         val out = LinkedHashSet<Long>()
         acts.filter { it != IDLE }.forEach { a ->
             out.add(a)
-            out.addAll(ancestors(a, parents))
+            out.addAll(cache?.getOrPut(a) { ancestors(a, parents) } ?: ancestors(a, parents))
         }
         out.remove(IDLE)
         return out
@@ -97,11 +97,13 @@ object Categories {
      */
     fun totals(pieces: List<Piece>, parents: Map<Long, Set<Long>>, from: Long, to: Long, only: Set<Long>? = null): Map<Long, Long> {
         val spans = HashMap<Long, MutableList<LongArray>>()
+        // Ancestors once per activity: a month has thousands of pieces but few activities.
+        val cache = HashMap<Long, Set<Long>>()
         for (p in pieces) {
             val a = maxOf(p.from, from)
             val b = minOf(p.to, to)
             if (b <= a) continue
-            for (c in covered(p.acts, parents)) {
+            for (c in covered(p.acts, parents, cache)) {
                 if (only != null && c !in only) continue
                 spans.getOrPut(c) { ArrayList() }.add(longArrayOf(a, b))
             }
@@ -129,9 +131,11 @@ object Categories {
     /**
      * The categories as a (now) note line, "Exercise 1h 20m · Commute 45m": most time first (ties by
      * name), only categories with at least a minute; null when none. [names] gives each id's name.
+     * [hide]: left out of the line (archived categories, whose time still went to their own parents;
+     * the Move activity, which has the note's own Exercise line).
      */
-    fun line(totals: Map<Long, Long>, names: (Long) -> String?): String? {
-        val items = totals.entries.filter { it.value >= 60_000L }
+    fun line(totals: Map<Long, Long>, names: (Long) -> String?, hide: Set<Long> = emptySet()): String? {
+        val items = totals.entries.filter { it.value >= 60_000L && it.key !in hide }
             .mapNotNull { (id, ms) -> names(id)?.trim()?.takeIf { it.isNotEmpty() }?.let { it to ms } }
             .sortedWith(compareByDescending<Pair<String, Long>> { it.second }.thenBy { it.first.lowercase() })
         if (items.isEmpty()) return null

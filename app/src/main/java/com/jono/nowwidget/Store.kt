@@ -311,8 +311,25 @@ object Store {
             }
             ok
         }
-        if (changed) markWrittenDirty(ctx)
+        if (changed) markNotesDirty(ctx)
         return saved
+    }
+
+    /**
+     * What an activity counts toward shows only in the (now) notes (the categories line), not in
+     * calendar events or Toggl: only the notes already written are looked at again (by this phone,
+     * or sent to the PC). The hub's own record of the activity goes out with its next run.
+     */
+    private fun markNotesDirty(ctx: Context) {
+        tx(ctx) { d ->
+            d.execSQL(StoreSql.MARK_WRITTEN_BUMP, arrayOf<Any>(OBSIDIAN, OBSIDIAN))
+            d.execSQL(StoreSql.MARK_WRITTEN_ADD, arrayOf<Any>(OBSIDIAN, OBSIDIAN))
+            d.execSQL(StoreSql.MARK_WRITTEN_BUMP, arrayOf<Any>(HUB_NOTE, HUB_NOTE))
+            d.execSQL(StoreSql.MARK_WRITTEN_ADD, arrayOf<Any>(HUB_NOTE, HUB_NOTE))
+            d.execSQL(StoreSql.MARK_WRITTEN_BUMP, arrayOf<Any>(HUB_NOTE, OBSIDIAN))
+            d.execSQL(StoreSql.MARK_WRITTEN_ADD, arrayOf<Any>(HUB_NOTE, OBSIDIAN))
+        }
+        exportersChanged(ctx)
     }
 
     private fun nextPos(ctx: Context, table: String): Int =
@@ -1489,7 +1506,8 @@ object Store {
         if (days <= 0) return emptyList()
         val acts = allActs(ctx)
         val sleepActs = setOfNotNull(roleAct(ctx, acts, "role_sleep_act", SLEEP_NAME))
-        val moveActs = setOfNotNull(roleAct(ctx, acts, "role_move_act", MOVE_NAME))
+        // Move and whatever counts toward it (Bike → Move): one exercise total, overlaps once.
+        val moveActs = Exercise.moveActs(roleAct(ctx, acts, "role_move_act", MOVE_NAME), actParents(ctx))
         val trackers = allTrackers(ctx).associateBy { it.id }
         val lastEnd = DiaryDay.add(firstDay, days)
         val from = firstDay - Sleep.LOOK_BACK_MS
@@ -1530,6 +1548,9 @@ object Store {
         return found
     }
     private const val MOVE_NAME = "Move"
+
+    /** The Move activity (the (now) note's Exercise line counts it), or null. */
+    fun moveRole(ctx: Context): Long? = roleAct(ctx, allActs(ctx), "role_move_act", MOVE_NAME)
 
     // --- Daylio ---
 
