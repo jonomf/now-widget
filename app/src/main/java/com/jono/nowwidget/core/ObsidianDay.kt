@@ -245,6 +245,17 @@ object ObsidianDay {
         return out
     }
 
+    /**
+     * The note that goes on a span's own line ("🎨 Hobby — painting the fence"): the main note of
+     * one of its entries, when exactly one of them has one and it's a single line. Otherwise none,
+     * and every note stays a sub-bullet with its time.
+     */
+    private fun inlineNote(attached: List<DayMoment>, mains: Set<DayMoment>): DayMoment? {
+        val own = attached.filter { it in mains }
+        val only = own.singleOrNull() ?: return null
+        return only.takeIf { !EntryNote.clean(it.text).contains('\n') }
+    }
+
     fun render(d: DayData): String {
         val out = ArrayList<String>()
         out.add(FIRST_LINE)
@@ -262,7 +273,11 @@ object ObsidianDay {
         merged.forEachIndexed { i, m -> m.entries.forEach { byEntry[it] = i } }
         val attached = merged.map { ArrayList<DayMoment>() }
         val loose = ArrayList<DayMoment>()
-        d.moments.sortedBy { it.ts }.forEach { m ->
+        val sorted = d.moments.sortedBy { it.ts }
+        // Each entry's main note is its description: on the activity's own line when it's one line.
+        val mains = java.util.Collections.newSetFromMap(java.util.IdentityHashMap<DayMoment, Boolean>())
+        EntryNote.mainIndexes(sorted).values.forEach { mains.add(sorted[it]) }
+        sorted.forEach { m ->
             val i = m.entryId?.let { byEntry[it] }
             if (i != null) attached[i].add(m) else loose.add(m)
         }
@@ -276,12 +291,15 @@ object ObsidianDay {
             if (!s.running) sb.append(time(s.to, d.tz))
             sb.append(' ')
             sb.append(s.fullLabel)
+            val inline = inlineNote(attached[i], mains)
+            if (inline != null) sb.append(" — ").append(EntryNote.clean(inline.text))
             if (s.people.isNotEmpty()) sb.append(" w ").append(names(s.people.map { link(it, d.notes[it]) }))
             if (s.places.isNotEmpty()) sb.append(" at ").append(names(s.places.map { link(it, d.notes[it]) }))
             if (s.context != null && s.context != headContext) sb.append(" in ").append(link(s.context, d.notes[s.context]))
             if (s.running) sb.append(" (running)")
             lines.add(sb.toString())
             attached[i].forEach { mo ->
+                if (mo === inline) return@forEach
                 momentText(shown[mo] ?: mo)?.let { bullet(lines, "\t", time(mo.ts, d.tz), it) }
             }
             items.add(Item(s.from, 0, lines))

@@ -25,10 +25,12 @@ import java.util.Calendar
  * The expand panel's sections, top to bottom, as ordinary views (so they scroll):
  * - **Doing**: what's on (emoji, title, its category), how long and since when, the Started row
  *   (offsets, ＋5, Undo, Set time…), and the activity buttons with ＋ Write at the end.
+ * - **Note**: what you're doing, in your words (the entry's note, see core/EntryNote.kt; the idle
+ *   stretch's when nothing is on). Tap it to change it in the note box, keyboard up.
  * - **At**: the place (highlighted), ranked places, ＋; then the context ("in …") the same way.
  * - **With**: the people on it (highlighted), ranked people, ＋.
- * - **Feeling**: the latest check-in, the mood faces (a tap saves a feeling), the top feeling tags
- *   for that check-in, and 📝 for the full box.
+ * - **Feeling**: the latest feeling, the mood faces (a tap saves a feeling), the top feeling tags
+ *   for that feeling, and Check-ins… for the full 📝 box (past check-ins, where, context).
  * - **Track**: one chip per tracker. A toggle logs at a tap; the others open a small editor under
  *   the chips (choices, − number ＋, a field; a time's Now / −15 / −30 / Set time…). Readings go on
  *   today's diary day at now (or the chosen time), never on the lock screen.
@@ -60,6 +62,7 @@ class PanelBody(
         PanelSections.visible(idle = s.cur == null, flowRunning = s.flow != null, tracking = trackers.isNotEmpty()).forEach { sec ->
             when (sec) {
                 Section.DOING -> doing()
+                Section.NOTE -> note()
                 Section.AT -> at()
                 Section.WITH -> with()
                 Section.FEELING -> feeling()
@@ -184,6 +187,27 @@ class PanelBody(
         row.addView(a.chip("Set time…", false) { setTime() })
     }
 
+    // --- Note ---
+
+    /** The note as a tap-to-edit row: its words, or an invitation to write some. */
+    private fun note() {
+        view.addView(a.label("Note"))
+        val n = s.note
+        view.addView(TextView(a).apply {
+            text = n?.text ?: (if (s.cur == null) "＋ A note on now" else "＋ What is it? Add a note")
+            textSize = 15f
+            maxLines = 5
+            ellipsize = android.text.TextUtils.TruncateAt.END
+            alpha = if (n == null) 0.7f else 1f
+            minHeight = a.dp(44)
+            gravity = android.view.Gravity.CENTER_VERTICAL
+            setPadding(a.dp(12), a.dp(8), a.dp(12), a.dp(8))
+            a.setChipOn(this, false)
+            contentDescription = if (n == null) "Add a note" else "Edit the note"
+            setOnClickListener { a.startActivity(Intent(a, QuickNoteActivity::class.java)) }
+        }, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT))
+    }
+
     // --- At and With ---
 
     /** The ones on the entry first (highlighted), then the ranked rest, then ＋. */
@@ -224,7 +248,8 @@ class PanelBody(
         val day = com.jono.nowwidget.core.DiaryDay.start(s.now)
         val from = minOf(cur?.start ?: s.idleSince ?: day, day)
         val moments = if (cur != null) Store.momentsOf(a, cur.id) else Store.moments(a, from, s.now + 1)
-        val latest: Moment? = PanelSections.latestCheckIn(moments, cur?.id, s.idleSince)
+        // The note is the activity's description, never this: a feeling word tapped here must not turn it into a feeling.
+        val latest: Moment? = PanelSections.latestFeeling(moments, cur?.id, s.idleSince)
         val moods = Store.allMoods(a)
         val tags = Store.allTags(a)
         if (latest != null) {
@@ -257,8 +282,13 @@ class PanelBody(
                 changed()
             })
         }
-        tagRow.addView(a.chip("📝", false) {
+        // The full 📝 box: past check-ins (‹ ›), where and context. Small, on its own line.
+        val more = wrap()
+        more.addView(a.chip("Check-ins…", false) {
             a.startActivity(Intent(a, NoteActivity::class.java))
+        }.apply {
+            textSize = 12f
+            setPadding(a.dp(10), a.dp(4), a.dp(10), a.dp(4))
         })
     }
 

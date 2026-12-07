@@ -11,10 +11,10 @@ class PanelSectionsTest {
 
     @Test
     fun whichSectionsShow() {
-        assertEquals(listOf(Section.DOING, Section.AT, Section.WITH, Section.FEELING, Section.TRACK), PanelSections.visible(idle = false, flowRunning = false))
-        assertEquals(listOf(Section.DOING, Section.FEELING, Section.TRACK), PanelSections.visible(idle = true, flowRunning = false))
-        assertEquals(listOf(Section.DOING, Section.AT, Section.WITH, Section.FEELING), PanelSections.visible(idle = false, flowRunning = false, tracking = false))
-        assertEquals(listOf(Section.DOING, Section.FEELING), PanelSections.visible(idle = true, flowRunning = false, tracking = false))
+        assertEquals(listOf(Section.DOING, Section.NOTE, Section.AT, Section.WITH, Section.FEELING, Section.TRACK), PanelSections.visible(idle = false, flowRunning = false))
+        assertEquals(listOf(Section.DOING, Section.NOTE, Section.FEELING, Section.TRACK), PanelSections.visible(idle = true, flowRunning = false))
+        assertEquals(listOf(Section.DOING, Section.NOTE, Section.AT, Section.WITH, Section.FEELING), PanelSections.visible(idle = false, flowRunning = false, tracking = false))
+        assertEquals(listOf(Section.DOING, Section.NOTE, Section.FEELING), PanelSections.visible(idle = true, flowRunning = false, tracking = false))
         assertEquals(emptyList<Section>(), PanelSections.visible(idle = false, flowRunning = true))
         assertEquals(emptyList<Section>(), PanelSections.visible(idle = true, flowRunning = true))
     }
@@ -30,6 +30,15 @@ class PanelSectionsTest {
         // Nor do tracker readings: tapping a feeling word must never change one.
         val withReading = ms + m(6, 900, 7).copy(kind = MomentKind.TRACKER)
         assertEquals(3L, PanelSections.latestCheckIn(withReading, 7, null)!!.id)
+    }
+
+    @Test
+    fun theFeelingSectionNeverPicksTheActivitysNote() {
+        val note = Moment(9, 900, MomentKind.NOTE, "", "painting the fence", null, 7)
+        val ms = listOf(m(1, 100, 7), m(2, 200, 7), note)
+        assertEquals(9L, PanelSections.latestCheckIn(ms, 7, null)!!.id)
+        assertEquals(2L, PanelSections.latestFeeling(ms, 7, null)!!.id)
+        assertNull(PanelSections.latestFeeling(listOf(note), 7, null))
     }
 
     @Test

@@ -64,6 +64,10 @@ class CheckInForm(
             setText(initial?.text ?: "")
         }
         view.addView(text)
+        // `[[` suggests people, places and notes, as in the widget's note box.
+        val linkRows = LinearLayout(a).apply { orientation = LinearLayout.VERTICAL }
+        view.addView(linkRows)
+        NoteLinkAssist(a, text, linkRows)
     }
 
     /** (Re)draws the faces; an archived mood only gets one while it's the chosen mood. */

@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- One row tall: what you're doing, then two rows of buttons. The renderer sets the head's width. -->
+<!-- One row tall: what you're doing, (3×1 and wider) 📝 and ＋, then two rows of buttons. The renderer sets the head's width. -->
 <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
     android:id="@+id/root"
     android:layout_width="match_parent"
@@ -80,6 +80,35 @@
                 style="@style/Since"
                 android:layout_marginTop="1dp" />
         </LinearLayout>
+    </LinearLayout>
+
+    <!-- 3×1 and wider: the activity's note (📝, straight to typing it) and ＋ (say what you're
+         doing), stacked full height between the head and the buttons. The renderer shows it. -->
+    <LinearLayout
+        android:id="@+id/quick"
+        android:layout_width="30dp"
+        android:layout_height="match_parent"
+        android:orientation="vertical"
+        android:visibility="gone">
+
+        <TextView
+            android:id="@+id/btn_quick_note"
+            style="@style/NoteButton"
+            android:layout_width="match_parent"
+            android:layout_height="0dp"
+            android:layout_margin="1dp"
+            android:layout_weight="1"
+            android:textSize="14sp" />
+
+        <TextView
+            android:id="@+id/btn_plus"
+            style="@style/NoteButton"
+            android:layout_width="match_parent"
+            android:layout_height="0dp"
+            android:layout_margin="1dp"
+            android:layout_weight="1"
+            android:text="＋"
+            android:textSize="16sp" />
     </LinearLayout>
 
     <LinearLayout

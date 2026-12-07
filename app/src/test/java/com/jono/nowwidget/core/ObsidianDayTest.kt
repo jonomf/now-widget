@@ -78,8 +78,7 @@ class ObsidianDayTest {
             At [[The Loft]] w [[Sam]] and [[Dulce]] in [[2025-4 Trip Home]]
 
             - 7:30a–8:15a 🍽️ Eat w [[Dulce]] at [[The Loft]]
-            - 9a–10:40a 🎨 Hobby w [[Sam]] at [[Tartine]]
-            	- 9:15a Sketching the bridge from memory
+            - 9a–10:40a 🎨 Hobby — Sketching the bridge from memory w [[Sam]] at [[Tartine]]
             	- 10:02a 🙂 good · tired, calm — slow start but nice
             - 10:40a–12:05p 💼 Work at [[The Loft]]
             - 12:30p–1p 🍽️ Eat at [[The Loft]]
@@ -143,8 +142,7 @@ class ObsidianDayTest {
             """
             #log-now
 
-            - 11:50p–1:20a 🎮 Games
-            	- 12:05a one more round
+            - 11:50p–1:20a 🎮 Games — one more round
             - 1:20a–4a 😴 Sleep
 
             ## totals
@@ -408,5 +406,56 @@ class ObsidianDayTest {
         assertTrue(out, out.contains("\t- 2p tired"))
         assertTrue(out, out.contains("\t- 4p 😐 meh"))
         assertFalse(out, out.contains("4p 😐 meh ·"))
+    }
+
+    @Test
+    fun anEntrysMainNoteGoesOnItsOwnLine() {
+        val d = day(
+            listOf(
+                span(1, 8, "Hobby", "🎨", "Play", t(9), t(10, 40), listOf("Sam")),
+                // Back to back, same thing: merged; only entry 3 has a note, so it's the line's.
+                span(2, 5, "Work", "💼", "Work", t(11), t(12)),
+                span(3, 5, "Work", "💼", "Work", t(12), t(13)),
+                span(4, 3, "Rest", "🛋️", "Body", t(17), t(17, 40), running = true),
+            ),
+            listOf(
+                // The latest plain note is the description; the older one stays a sub-bullet.
+                note(t(9, 5), "started sanding", entry = 1),
+                note(t(9, 30), "painting the fence", entry = 1),
+                // A feeling isn't a note, and an imported note never counts.
+                feeling(t(9, 40), "good", 2, text = "sunny", entry = 1),
+                note(t(12, 30), "the quarterly deck", entry = 3),
+                DayMoment(t(17, 5), MomentKind.NOTE, 4, text = "from daylio", imported = true),
+            ),
+        )
+        assertEquals(
+            """
+            #log-now
+            w [[Sam]]
+
+            - 9a–10:40a 🎨 Hobby — painting the fence w [[Sam]]
+            	- 9:05a started sanding
+            	- 9:40a 🙂 good — sunny
+            - 11a–1p 💼 Work — the quarterly deck
+            - 5p– 🛋️ Rest (running)
+            	- 5:05p from daylio
+
+            ## totals
+            - Work 2h · Play 1h 40m · Body 40m
+            """.trimIndent() + "\n",
+            ObsidianDay.render(d),
+        )
+    }
+
+    @Test
+    fun twoEntriesNotesInOneLineStaySubBullets() {
+        val d = day(
+            listOf(
+                span(1, 5, "Work", "💼", "Work", t(9), t(10)),
+                span(2, 5, "Work", "💼", "Work", t(10), t(11)),
+            ),
+            listOf(note(t(9, 5), "first half", entry = 1), note(t(10, 5), "second half", entry = 2)),
+        )
+        assertTrue(ObsidianDay.render(d).contains("- 9a–11a 💼 Work\n\t- 9:05a first half\n\t- 10:05a second half\n"))
     }
 }

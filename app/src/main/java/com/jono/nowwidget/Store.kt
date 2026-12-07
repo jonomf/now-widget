@@ -218,9 +218,10 @@ object Store {
 
     /**
      * Raise when the (now) note's rendering changes, so notes already written get redone once.
-     * 1: feelings only on change. 2: the activity categories' line in the totals.
+     * 1: feelings only on change. 2: the activity categories' line in the totals. 3: an entry's
+     * main note on the activity's own line ("🎨 Hobby — painting the fence").
      */
-    private const val NOTE_RENDER = 2
+    private const val NOTE_RENDER = 3
     private const val NOTE_RENDER_KEY = "note_render"
 
     private fun args(vararg v: Any): Array<String> = v.map { it.toString() }.toTypedArray()

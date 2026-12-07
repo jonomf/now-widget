@@ -71,6 +71,16 @@
             android:taskAffinity=""
             android:theme="@style/Panel" />
 
+        <!-- The note on what you're doing (its description), one tap from the widget's 📝. -->
+        <activity
+            android:name=".QuickNoteActivity"
+            android:excludeFromRecents="true"
+            android:exported="false"
+            android:launchMode="singleTask"
+            android:taskAffinity=""
+            android:theme="@style/Panel"
+            android:windowSoftInputMode="stateAlwaysVisible|adjustResize" />
+
         <!-- The activity buttons' ＋: say what you're doing in your own words. -->
         <activity
             android:name=".FreeWriteActivity"

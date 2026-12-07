@@ -1,0 +1,87 @@
+package com.jono.nowwidget.core
+
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class EntryNoteTest {
+    private fun note(id: Long, ts: Long, entry: Long?, text: String = "n$id") =
+        Moment(id, ts, MomentKind.NOTE, "", text, null, entry)
+
+    @Test
+    fun theMainNoteIsTheLatestPlainNoteOnTheEntry() {
+        val ms = listOf(
+            note(1, 100, 7),
+            note(3, 300, 7),
+            note(2, 300, 7),
+            // Feelings, readings and titled ones aren't descriptions.
+            Moment(4, 400, MomentKind.FEELING, "", "felt", 1L, 7),
+            Moment(5, 500, MomentKind.FEELING, "", "tagged", null, 7, tags = listOf(9L)),
+            Moment(6, 600, MomentKind.TRACKER, "", "", null, 7, trackerId = 2L),
+            Moment(7, 700, MomentKind.NOTE, "Daylio title", "x", null, 7),
+            note(8, 800, 9),
+        )
+        assertEquals(3L, EntryNote.main(ms, 7, null)!!.id) // same time: the higher id
+        assertEquals(8L, EntryNote.main(ms, 9, null)!!.id)
+        assertNull(EntryNote.main(ms, 10, null))
+        assertEquals(1L, EntryNote.main(ms, 7, null, imported = setOf(2L, 3L))!!.id)
+    }
+
+    @Test
+    fun whenIdleTheIdleStretchsLatestLooseNote() {
+        val ms = listOf(note(1, 100, null), note(2, 200, 7), note(3, 300, null))
+        assertEquals(3L, EntryNote.main(ms, null, 250)!!.id)
+        assertNull(EntryNote.main(ms, null, 350))
+        assertEquals(3L, EntryNote.main(ms, null, null)!!.id)
+        assertEquals(1L, EntryNote.main(listOf(note(1, 100, null), note(2, 200, 7)), null, 100)!!.id)
+    }
+
+    @Test
+    fun savingCreatesUpdatesReplacesAndClears() {
+        val m = note(1, 100, 7, "painting the fence")
+        assertEquals(EntryNote.Save.NONE, EntryNote.save(null, "  "))
+        assertEquals(EntryNote.Save.CREATE, EntryNote.save(null, "painting"))
+        assertEquals(EntryNote.Save.NONE, EntryNote.save(m, " painting the fence\n"))
+        assertEquals(EntryNote.Save.UPDATE, EntryNote.save(m, "painting the fence, second coat"))
+        // Replace: the field cleared and new words typed is an update in place too.
+        assertEquals(EntryNote.Save.UPDATE, EntryNote.save(m, "fixing the gate"))
+        assertEquals(EntryNote.Save.DELETE, EntryNote.save(m, ""))
+        assertEquals(EntryNote.Save.DELETE, EntryNote.save(m, " \n "))
+        assertEquals("a\nb", EntryNote.clean(" a\r\nb \r"))
+    }
+
+    @Test
+    fun theNotesMainNotesByEntry() {
+        val ms = listOf(
+            DayMoment(100, MomentKind.NOTE, 1, text = "a"),
+            DayMoment(200, MomentKind.NOTE, 1, text = "b"),
+            DayMoment(300, MomentKind.FEELING, 1, mood = "good", moodLevel = 2),
+            DayMoment(300, MomentKind.NOTE, 2, text = "imported", imported = true),
+            DayMoment(400, MomentKind.NOTE, null, text = "loose"),
+            DayMoment(500, MomentKind.NOTE, 3, text = "  "),
+            DayMoment(600, MomentKind.NOTE, 4, text = "x", tracker = "💧 Water"),
+        )
+        assertEquals(mapOf(1L to 1), EntryNote.mainIndexes(ms))
+        assertTrue(EntryNote.isPlain(ms[0]))
+        assertFalse(EntryNote.isPlain(ms[3]))
+    }
+
+    @Test
+    fun linkAutocomplete() {
+        assertEquals(NoteLinks.Open(4, "Sa"), NoteLinks.open("met [[Sa", 8))
+        assertEquals(NoteLinks.Open(4, ""), NoteLinks.open("met [[", 6))
+        assertNull(NoteLinks.open("met [[Sam]] ", 12))
+        assertNull(NoteLinks.open("[[a\nb", 5))
+        assertNull(NoteLinks.open("no link", 7))
+        assertNull(NoteLinks.open("[", 1))
+        // The cursor in the middle of the text: only what's before it counts.
+        assertEquals(NoteLinks.Open(0, "Ta"), NoteLinks.open("[[Ta and more", 4))
+        assertEquals("met [[Sam]] today" to 11, NoteLinks.complete("met [[Sa today", 8, "[[Sam]]"))
+        // An editor that closed the brackets already.
+        assertEquals("met [[Sam]]" to 11, NoteLinks.complete("met [[Sa]]", 8, "[[Sam]]"))
+        assertEquals("with [[Taehyun Kim|Tae]]" to 24, NoteLinks.complete("with [[ta", 9, "[[Taehyun Kim|Tae]]"))
+        assertNull(NoteLinks.complete("plain", 5, "[[x]]"))
+    }
+}

@@ -11,6 +11,8 @@ import android.widget.ScrollView
 import android.widget.TextView
 import com.jono.nowwidget.core.LinkIndex
 import com.jono.nowwidget.core.LinkKind
+import com.jono.nowwidget.core.NoteLinks
+import com.jono.nowwidget.core.ObsidianDay
 import com.jono.nowwidget.core.Suggestion
 
 /** What type-ahead rows say about a suggestion: the alias it matched, and its kind. */
@@ -107,3 +109,51 @@ fun Activity.pickLink(title: String, kinds: Set<String>, makeKind: String, onPic
 /** The kinds the picker offers for a row: contexts may be any vault note, the rest only their own kind. */
 fun pickKinds(kind: String): Set<String> =
     if (kind == LinkKind.CONTEXT) setOf(LinkKind.CONTEXT, LinkKind.OTHER) else setOf(kind)
+
+/**
+ * `[[` autocomplete for a note field: while the cursor is inside a `[[…` being typed, [rows] lists
+ * matching people, places and other vault notes (titles and aliases, best ranked first); a tap
+ * puts in the link as the (now) note writes it (`[[Note Title|Link title]]` for an alias-bound one).
+ */
+class NoteLinkAssist(private val a: Activity, private val input: EditText, val rows: LinearLayout) {
+    private val index: LinkIndex = Store.linkIndex(a)
+    private val notes: Map<Long, String> = Store.boundNotes(a)
+
+    init {
+        rows.visibility = android.view.View.GONE
+        input.addTextChangedListener(object : TextWatcher {
+            override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
+            override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {}
+            override fun afterTextChanged(s: Editable?) {
+                redraw()
+            }
+        })
+    }
+
+    fun redraw() {
+        rows.removeAllViews()
+        val open = NoteLinks.open(input.text.toString(), input.selectionStart)
+        val list = if (open == null) emptyList() else index.suggest(open.query, KINDS, 5)
+        rows.visibility = if (list.isEmpty()) android.view.View.GONE else android.view.View.VISIBLE
+        list.forEach { s ->
+            rows.addView(TextView(a).apply {
+                text = "[[ " + suggestionText(s)
+                textSize = 15f
+                setSingleLine(true)
+                setPadding(a.dp(4), a.dp(10), a.dp(4), a.dp(10))
+                setOnClickListener { choose(s) }
+            })
+        }
+    }
+
+    private fun choose(s: Suggestion) {
+        val link = ObsidianDay.link(s.link.title, notes[s.link.id])
+        val (text, cursor) = NoteLinks.complete(input.text.toString(), input.selectionStart, link) ?: return
+        input.setText(text)
+        input.setSelection(cursor.coerceIn(0, text.length))
+    }
+
+    companion object {
+        private val KINDS = setOf(LinkKind.PERSON, LinkKind.PLACE, LinkKind.CONTEXT, LinkKind.OTHER)
+    }
+}

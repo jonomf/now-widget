@@ -20,7 +20,10 @@ import android.view.View
 import android.widget.RemoteViews
 import com.jono.nowwidget.core.Act
 import com.jono.nowwidget.core.CheckInFlow
+import com.jono.nowwidget.core.DiaryDay
 import com.jono.nowwidget.core.Entry
+import com.jono.nowwidget.core.EntryNote
+import com.jono.nowwidget.core.Moment
 import com.jono.nowwidget.core.FlowCell
 import com.jono.nowwidget.core.FlowControl
 import com.jono.nowwidget.core.FlowOption
@@ -53,6 +56,8 @@ class Snapshot(
     val context: Link?,
     /** The current activity has a note or feeling on it. */
     val curHasMoments: Boolean,
+    /** The note on what you're doing (its description; the idle stretch's when nothing is on). Never on the lock screen. */
+    val note: Moment? = null,
     val scores: Map<Long, Double>,
     val smart: Boolean,
     /** Today per activity, each with its full time (overlapping activities count fully). */
@@ -123,14 +128,16 @@ object WidgetRenderer {
         val flowCols: Int = 0,
         val flowRows: Int = 0,
         val flowCtlDp: Float = 0f,
+        /** 3×1 and wider: 📝 (the note) and ＋ (free-write) get their own column; the head gives up [QUICK_HEAD_TRIM]. */
+        val quick: Boolean = false,
     ) {
         TILE(R.layout.widget_tile, SizeF(50f, 50f), "now only", placeInHead = false),
         STRIP_S(R.layout.widget_strip, SizeF(150f, 50f), "now + 4 buttons", cols = 2, rows = 2, headDp = 96f,
             placeInHead = false, flowHeadDp = 56f, flowCols = 2, flowRows = 1, flowCtlDp = 56f),
         STRIP(R.layout.widget_strip, SizeF(220f, 50f), "now + 8 buttons", cols = 4, rows = 2, headDp = 108f,
-            placeInHead = false, flowHeadDp = 84f, flowCols = 2, flowRows = 2, flowCtlDp = 68f),
+            placeInHead = false, flowHeadDp = 84f, flowCols = 2, flowRows = 2, flowCtlDp = 68f, quick = true),
         STRIP_L(R.layout.widget_strip, SizeF(320f, 50f), "now + 12 buttons", cols = 6, rows = 2, headDp = 122f,
-            placeInHead = false, flowHeadDp = 100f, flowCols = 3, flowRows = 2, flowCtlDp = 84f),
+            placeInHead = false, flowHeadDp = 100f, flowCols = 3, flowRows = 2, flowCtlDp = 84f, quick = true),
         SQUARE(R.layout.widget_block, SizeF(150f, 150f), "now, split, 6 buttons", cols = 3, rows = 2),
         LARGE(R.layout.widget_block, SizeF(220f, 150f), "now, split, people, 10 buttons",
             cols = 5, rows = 2, peopleMode = PEOPLE_INLINE, peopleMax = 3),
@@ -148,6 +155,9 @@ object WidgetRenderer {
             cols = 7, rows = 4, peopleMode = PEOPLE_INLINE, peopleMax = 6, lines = 6, expands = false, placesMax = 6,
             contextInHead = true),
     }
+
+    /** The strips' 📝 / ＋ column takes this much from the head (the rest of its 30dp from the buttons). */
+    private const val QUICK_HEAD_TRIM = 12f
 
     /** The panel's "give time back" chip. */
     private const val START_LATER = 5
@@ -215,6 +225,7 @@ object WidgetRenderer {
             contexts = ranked(LinkKind.CONTEXT),
             context = cur?.contextId?.let { id -> links.firstOrNull { it.id == id } },
             curHasMoments = cur != null && Store.hasMoments(ctx, cur.id),
+            note = mainNote(ctx, cur, idle, now),
             scores = Store.scores(ctx, now),
             smart = Prefs.smartOrder(ctx),
             today = today,
@@ -237,6 +248,13 @@ object WidgetRenderer {
             prevLength = undo?.let { StartShift.prevLength(it, prevName) },
             startInFlow = Prefs.startInFlow(ctx),
         )
+    }
+
+    /** The note on what's on now, or on the idle stretch (since it began, or since 4am). */
+    fun mainNote(ctx: Context, cur: Entry?, idleSince: Long?, now: Long): Moment? {
+        if (cur != null) return EntryNote.main(Store.momentsOf(ctx, cur.id), cur.id, null)
+        val since = idleSince ?: DiaryDay.start(now)
+        return EntryNote.main(Store.moments(ctx, since, now + 1), null, since)
     }
 
     private fun flowOptions(ctx: Context, flow: FlowState, links: List<Link>, scores: Map<Long, Double>): List<FlowOption> {
@@ -321,8 +339,10 @@ object WidgetRenderer {
 
         if (k.layout == R.layout.widget_strip) {
             hideColumn(rv)
-            rv.setViewLayoutWidth(R.id.head, k.headDp, TypedValue.COMPLEX_UNIT_DIP)
-            grid(ctx, rv, R.id.slots, R.layout.row, R.layout.slot_compact, s, k.cols, k.rows)
+            rv.setViewLayoutWidth(R.id.head, if (k.quick) k.headDp - QUICK_HEAD_TRIM else k.headDp, TypedValue.COMPLEX_UNIT_DIP)
+            quick(ctx, rv, s, k.quick)
+            // With its own ＋ beside them, the buttons are all activities.
+            grid(ctx, rv, R.id.slots, R.layout.row, R.layout.slot_compact, s, k.cols, k.rows, withPlus = !k.quick)
         }
         if (isBlock) {
             // Sizes share this layout and Android may reapply one onto another's views, so every
@@ -361,6 +381,20 @@ object WidgetRenderer {
         rv.setOnClickPendingIntent(R.id.flow_hit_area, controlIntent(ctx, flow.step, t.control))
     }
 
+    /**
+     * The strips' 📝 / ＋ column ([on]: 3×1 and wider, outside the flow): 📝 opens the note on what
+     * you're doing straight to typing (lit when it has one), ＋ says what you're doing. It stands in
+     * for the head's 📝 (the check-in box), which comes back wherever the column is hidden.
+     */
+    private fun quick(ctx: Context, rv: RemoteViews, s: Snapshot, on: Boolean) {
+        rv.setViewVisibility(R.id.quick, if (on) View.VISIBLE else View.GONE)
+        rv.setViewVisibility(R.id.btn_note, if (on) View.GONE else View.VISIBLE)
+        if (!on) return
+        rv.setInt(R.id.btn_quick_note, "setBackgroundResource", if (s.note != null) R.drawable.slot_on else R.drawable.slot_off)
+        rv.setOnClickPendingIntent(R.id.btn_quick_note, openQuickNote(ctx))
+        rv.setOnClickPendingIntent(R.id.btn_plus, openFreeWrite(ctx))
+    }
+
     /** Outside the flow the strips' controls column is hidden. */
     private fun hideColumn(rv: RemoteViews) = rv.setViewVisibility(R.id.flow_controls, View.GONE)
 
@@ -371,6 +405,7 @@ object WidgetRenderer {
             // Chips in the middle, the controls in their own full-height column at the right edge.
             val view = CheckInFlow.strip(flow, name, s.flowOptions, k.flowCols, k.flowRows)
             rv.setViewLayoutWidth(R.id.head, k.flowHeadDp, TypedValue.COMPLEX_UNIT_DIP)
+            quick(ctx, rv, s, false) // the flow has its own 📝
             rv.setTextViewText(R.id.cur_name, view.head)
             rv.setTextViewText(R.id.cur_since, stepText(view.steps))
             flowGrid(ctx, rv, R.id.slots, R.layout.row, R.layout.slot_compact, view.copy(steps = null), withControls = false)
@@ -670,12 +705,14 @@ object WidgetRenderer {
         s: Snapshot,
         cols: Int,
         rows: Int,
+        /** ＋ ends the buttons, unless the size has its own ＋ (the strips' 📝 / ＋ column). */
+        withPlus: Boolean = true,
     ) {
         // Android can reapply an update onto the views already showing, so always clear first.
         rv.removeAllViews(container)
         // ＋ is always the last button: after the activities, or in the last cell when they don't all fit.
-        val picks = s.picks(CheckInFlow.itemsBeforePlus(Int.MAX_VALUE, cols * rows))
-        val cells: List<Act?> = picks + listOf<Act?>(null)
+        val picks = s.picks(if (withPlus) CheckInFlow.itemsBeforePlus(Int.MAX_VALUE, cols * rows) else cols * rows)
+        val cells: List<Act?> = if (withPlus) picks + listOf<Act?>(null) else picks
         cells.chunked(cols).forEach { chunk ->
             val row = RemoteViews(ctx.packageName, rowLayout)
             chunk.forEach { a ->
@@ -707,7 +744,7 @@ object WidgetRenderer {
     /** How long "Eat + Family" may be in each size's head (the 1×1 shows "Eat +1"). */
     private fun nameChars(k: Kind): Int = when {
         k == Kind.TILE -> 0
-        k.layout == R.layout.widget_strip -> (k.headDp / 7f).toInt()
+        k.layout == R.layout.widget_strip -> ((if (k.quick) k.headDp - QUICK_HEAD_TRIM else k.headDp) / 7f).toInt()
         else -> (k.size.width / 8f).toInt()
     }
 
@@ -818,6 +855,13 @@ object WidgetRenderer {
         Intent(ctx, PanelActivity::class.java)
             .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
             .putExtra(PanelActivity.EXTRA_ADD, kind),
+        PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+    )
+
+    /** The strips' 📝: the note on what you're doing, keyboard up. */
+    private fun openQuickNote(ctx: Context): PendingIntent = PendingIntent.getActivity(
+        ctx, 15,
+        Intent(ctx, QuickNoteActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
         PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
     )
 
