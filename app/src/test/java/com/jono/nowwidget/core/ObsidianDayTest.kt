@@ -366,6 +366,16 @@ class ObsidianDayTest {
     }
 
     @Test
+    fun categoriesGoRightUnderTheGroups() {
+        val out = ObsidianDay.render(fullDay().copy(categories = "Exercise 1h 20m · Commute 45m", tallies = "Water 6"))
+        assertTrue(out, out.endsWith(
+            "## totals\n- Work 3h 30m · Body 1h 55m · Play 1h 40m\n- Exercise 1h 20m · Commute 45m\n- Water 6\n"
+        ))
+        assertEquals("no categories: the same bytes as before", ObsidianDay.render(fullDay()), ObsidianDay.render(fullDay().copy(categories = null)))
+        assertEquals("blank is left out", ObsidianDay.render(fullDay()), ObsidianDay.render(fullDay().copy(categories = " ")))
+    }
+
+    @Test
     fun trackerTotalsGoLastInTotals() {
         val out = ObsidianDay.render(fullDay().copy(tallies = "Water 6 · Caffeine 2 · Meds ✓ · Weight 172.4 lb"))
         assertTrue(out, out.endsWith(

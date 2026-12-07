@@ -65,10 +65,19 @@ object HubRecords {
         return d.joinToString("") { "%02x".format(it) }.take(32)
     }
 
-    fun act(gid: String, a: Act): Map<String, Any?> = mapOf(
-        "k" to "act", "id" to gid, "name" to a.name, "emoji" to a.emoji, "color" to a.color.toLong(),
-        "pos" to a.pos.toLong(), "show" to a.show, "group" to a.group, "archived" to a.archived,
-    )
+    /**
+     * An activity. [parents] are the ids of the activities it counts toward (see [Categories]):
+     * written as `parents`, sorted, only when there are any, so an activity with none has exactly the
+     * record (and hash) it had before categories. "Show a button" is the long-standing `show`.
+     */
+    fun act(gid: String, a: Act, parents: Collection<String> = emptyList()): Map<String, Any?> {
+        val base = mapOf(
+            "k" to "act", "id" to gid, "name" to a.name, "emoji" to a.emoji, "color" to a.color.toLong(),
+            "pos" to a.pos.toLong(), "show" to a.show, "group" to a.group, "archived" to a.archived,
+        )
+        val p = parents.filter { it.isNotEmpty() && it != gid && it != IDLE }.distinct().sorted()
+        return if (p.isEmpty()) base else base + ("parents" to p)
+    }
 
     fun link(gid: String, l: Link): Map<String, Any?> = mapOf(
         "k" to "link", "id" to gid, "title" to l.title, "kind" to l.kind, "emoji" to l.emoji,

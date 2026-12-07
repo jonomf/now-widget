@@ -10,6 +10,7 @@ import com.jono.nowwidget.core.Act
 import com.jono.nowwidget.core.BindLink
 import com.jono.nowwidget.core.BindNote
 import com.jono.nowwidget.core.CalRecord
+import com.jono.nowwidget.core.Categories
 import com.jono.nowwidget.core.CalRecordCodec
 import com.jono.nowwidget.core.CalRef
 import com.jono.nowwidget.core.CalendarSetup
@@ -117,6 +118,7 @@ private class Helper(private val app: Context) : SQLiteOpenHelper(app, "now.db",
         if (oldVersion < 6) Schema.upgradeFrom5().forEach { db.execSQL(it) }
         if (oldVersion < 7) Schema.upgradeFrom6().forEach { db.execSQL(it) }
         if (oldVersion < 8) Schema.upgradeFrom7().forEach { db.execSQL(it) }
+        if (oldVersion < 9) Schema.upgradeFrom8().forEach { db.execSQL(it) }
         // Notes already written gain their Sleep / Exercise lines: Store marks them once (see db()).
         if (oldVersion in 1..6) app.getSharedPreferences("now", Context.MODE_PRIVATE).edit().putBoolean(REWRITE_FLAG, true).commit()
     }
@@ -214,8 +216,11 @@ object Store {
         return d
     }
 
-    /** Raise when the (now) note's rendering changes, so notes already written get redone once. 1: feelings only on change. */
-    private const val NOTE_RENDER = 1
+    /**
+     * Raise when the (now) note's rendering changes, so notes already written get redone once.
+     * 1: feelings only on change. 2: the activity categories' line in the totals.
+     */
+    private const val NOTE_RENDER = 2
     private const val NOTE_RENDER_KEY = "note_render"
 
     private fun args(vararg v: Any): Array<String> = v.map { it.toString() }.toTypedArray()
@@ -277,6 +282,37 @@ object Store {
             markWrittenDirty(ctx)
             id
         }
+    }
+
+    /** What each activity counts toward (child → parents; see [Categories]). Archived ones included. */
+    fun actParents(ctx: Context): Map<Long, Set<Long>> {
+        val out = HashMap<Long, MutableSet<Long>>()
+        db(ctx).rawQuery(StoreSql.PARENTS_ALL, null).use { c ->
+            while (c.moveToNext()) out.getOrPut(c.getLong(0)) { LinkedHashSet() }.add(c.getLong(1))
+        }
+        return out
+    }
+
+    /**
+     * Sets what [child] counts toward to [wanted], leaving out any that would make a loop
+     * ([Categories.allowed], checked inside the transaction against what's stored). Returns what was
+     * saved. A change redoes the written (now) notes (their categories line) and reaches the hub.
+     */
+    fun setParents(ctx: Context, child: Long, wanted: Collection<Long>): List<Long> {
+        if (child == IDLE) return emptyList()
+        var changed = false
+        val saved = tx(ctx) { d ->
+            val graph = actParents(ctx)
+            val ok = Categories.allowed(child, wanted, graph)
+            if (ok.toSet() != (graph[child] ?: emptySet<Long>())) {
+                d.execSQL(StoreSql.PARENTS_CLEAR, arrayOf<Any>(child))
+                ok.forEach { p -> d.execSQL(StoreSql.PARENT_ADD, arrayOf<Any>(child, p)) }
+                changed = true
+            }
+            ok
+        }
+        if (changed) markWrittenDirty(ctx)
+        return saved
     }
 
     private fun nextPos(ctx: Context, table: String): Int =

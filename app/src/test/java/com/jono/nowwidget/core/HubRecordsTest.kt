@@ -187,7 +187,30 @@ class HubRecordsTest {
         assertEquals(GOLDEN.size, got.size)
     }
 
+    /**
+     * Categories add `parents` to an activity only when it has some: one with none (every activity
+     * already on the hub) is byte for byte the golden record, and one with some is pinned here.
+     */
+    @Test
+    fun anActivitysParentsAreAddedOnlyWhenItHasSome() {
+        val work = Act(2, "Work", "💼", -10777105, 4, true, "Work", false)
+        assertEquals(GOLDEN[0], HubJson.write(HubRecords.act("ph-1:a:2", work)).let { it + " " + HubRecords.hash(HubRecords.act("ph-1:a:2", work)) })
+        assertEquals("an empty list is no key", HubRecords.act("ph-1:a:2", work), HubRecords.act("ph-1:a:2", work, emptyList()))
+        assertEquals("itself and idle are never parents", HubRecords.act("ph-1:a:2", work), HubRecords.act("ph-1:a:2", work, listOf("ph-1:a:2", HubRecords.IDLE, "")))
+        val bike = Act(7, "Bike", "🚴", -1, 9, true, "Body", false)
+        val rec = HubRecords.act("ph-1:a:7", bike, listOf("pc-9:a:x", "ph-1:a:10", "ph-1:a:10"))
+        assertEquals(listOf("pc-9:a:x", "ph-1:a:10"), rec["parents"])
+        assertEquals(
+            "{\"archived\":false,\"color\":-1,\"emoji\":\"🚴\",\"group\":\"Body\",\"id\":\"ph-1:a:7\",\"k\":\"act\",\"name\":\"Bike\",\"parents\":[\"pc-9:a:x\",\"ph-1:a:10\"],\"pos\":9,\"show\":true} $BIKE_HASH",
+            HubJson.write(rec) + " " + HubRecords.hash(rec),
+        )
+        // A category-only name: no button, as before ("show": false).
+        assertEquals(false, HubRecords.act("ph-1:a:10", Act(10, "Exercise", "🏃", -1, 10, false, "Body", false))["show"])
+    }
+
     private companion object {
+        const val BIKE_HASH = "7222c8e7ea8d1afc4c8ef4b0c1183e9a"
+
         // Made by the code before the day-note kind (commit 40214a5), not by this build.
         val GOLDEN = listOf<String>(
             "{\"archived\":false,\"color\":-10777105,\"emoji\":\"💼\",\"group\":\"Work\",\"id\":\"ph-1:a:2\",\"k\":\"act\",\"name\":\"Work\",\"pos\":4,\"show\":true} b7c6249d79478e50d274faa679bb35f1",

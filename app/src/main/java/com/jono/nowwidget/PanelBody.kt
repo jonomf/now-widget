@@ -138,6 +138,17 @@ class PanelBody(
                 changed()
             }.apply { if (!primary && b.id in extraIds) a.setChipLight(this) })
         }
+        // Add mode also offers the activities with no button (a category-only name like Exercise,
+        // or Commute for just this ride), after the buttons.
+        if (adding && cur != null) {
+            val shown = s.picks(29).map { it.id }.toSet()
+            Store.allActs(a).filter { !it.archived && it.id !in shown && it.id != s.act?.id }.forEach { b ->
+                grid.addView(a.chip(b.emoji + " " + b.name, false) {
+                    Store.toggleExtra(a, cur.id, b.id)
+                    changed()
+                }.apply { if (b.id in extraIds) a.setChipLight(this) })
+            }
+        }
         grid.addView(a.chip("＋ Write", false) {
             a.startActivity(Intent(a, FreeWriteActivity::class.java))
         })

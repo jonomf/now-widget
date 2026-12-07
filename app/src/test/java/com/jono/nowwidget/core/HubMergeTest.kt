@@ -167,4 +167,63 @@ class HubMergeTest {
         assertEquals("only aliases: the first by id, every time", "pc-1:a:a", c["a:8"])
         assertEquals("pc-1:k:q", c["k:2"])
     }
+
+    // --- What an activity counts toward (parents) ---
+
+    private val ids = mapOf("ph-3f9a1c:a:1" to 1L, "ph-3f9a1c:a:10" to 10L, "pc-1a2b3c:a:x" to 11L, "ph-3f9a1c:a:20" to 20L)
+    private val graph = mapOf(1L to setOf(10L), 10L to setOf(20L))
+
+    @Test
+    fun parentsAreTakenByTheirLocalRows() {
+        val r = edited(HubRecords.act(gid, work), "parents" to listOf("pc-1a2b3c:a:x", "ph-3f9a1c:a:20"))
+        val p = HubMerge.parents(4L, "Work", emptySet(), r, ids::get, graph)
+        assertEquals(listOf(11L, 20L), p.ids)
+        assertTrue(p.kept.isEmpty())
+    }
+
+    @Test
+    fun noParentsKeyMeansNone() {
+        val p = HubMerge.parents(1L, "Bike", setOf(10L), edited(HubRecords.act("ph-3f9a1c:a:1", work.copy(id = 1))), ids::get, graph)
+        assertEquals(emptyList<Long>(), p.ids)
+        assertTrue(p.kept.isEmpty())
+    }
+
+    @Test
+    fun unknownParentsAreLeftOutAndSaid() {
+        val r = edited(HubRecords.act(gid, work), "parents" to listOf("pc-1a2b3c:a:gone", "ph-3f9a1c:a:10"))
+        val p = HubMerge.parents(4L, "Work", emptySet(), r, ids::get, graph)
+        assertEquals(listOf(10L), p.ids)
+        assertEquals(1, p.kept.size)
+        assertTrue(p.kept[0], p.kept[0].contains("Work"))
+    }
+
+    @Test
+    fun aLoopKeepsWhatThePhoneHas() {
+        // Body (20) → Bike (1) would loop: Bike → Exercise → Body.
+        val r = edited(HubRecords.act("ph-3f9a1c:a:20", work.copy(id = 20, name = "Body")), "parents" to listOf("ph-3f9a1c:a:1"))
+        val p = HubMerge.parents(20L, "Body", setOf(11L), r, ids::get, graph)
+        assertEquals(listOf(11L), p.ids)
+        assertTrue(p.kept.single(), p.kept.single().contains("loop"))
+        // Itself as its own parent is quietly dropped (never sent by the phone or the PC).
+        assertEquals(emptyList<Long>(), HubMerge.parents(10L, "Exercise", emptySet(),
+            edited(HubRecords.act("ph-3f9a1c:a:10", work.copy(id = 10)), "parents" to listOf("ph-3f9a1c:a:10")), ids::get, graph).ids)
+    }
+
+    @Test
+    fun aDeletionLeavesTheParentsAlone() {
+        val p = HubMerge.parents(1L, "Bike", setOf(10L), HubRecords.tombstone("ph-3f9a1c:a:1", "act"), ids::get, graph)
+        assertEquals(listOf(10L), p.ids)
+    }
+
+    @Test
+    fun sameComparesParentsEvenWhenThePhoneHasNone() {
+        val mine = HubRecords.act(gid, work)
+        assertTrue(HubMerge.same(mine, edited(mine)))
+        assertFalse("the PC's parents weren't taken: send the phone's back", HubMerge.same(mine, edited(mine, "parents" to listOf("pc-1a2b3c:a:x"))))
+        val withParents = HubRecords.act(gid, work, listOf("ph-3f9a1c:a:10"))
+        assertTrue(HubMerge.same(withParents, edited(withParents)))
+        assertFalse(HubMerge.same(withParents, edited(mine)))
+        // An old build's fields it doesn't know (anything else) are still not compared.
+        assertTrue(HubMerge.same(mine, edited(mine, "future" to 1L)))
+    }
 }

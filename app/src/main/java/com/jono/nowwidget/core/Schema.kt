@@ -22,9 +22,12 @@ package com.jono.nowwidget.core
  * Version 8 only adds rows: four more preset trackers (Water, Caffeine, Meds, Weight), after the
  * ones already there, each only if no tracker has its preset mark or its name yet. Nothing that
  * exists changes.
+ * Version 9 is one new table, `activity_parent`: which activities each activity counts toward
+ * (categories, see core/Categories.kt). Nothing that exists changes, and no rows are seeded: he sets
+ * them up himself. "Show a button" was there from version 1 (`activity.show_btn`).
  */
 object Schema {
-    const val VERSION = 8
+    const val VERSION = 9
 
     /**
      * The version 1 tables as version 2 has them: build 6's DDL, plus entry.context_id at the end
@@ -129,6 +132,16 @@ object Schema {
     )
     // END NEW_IN_V7
 
+    /**
+     * Version 9: activity categories. A row says [child_id] counts toward [parent_id] (Bike → Exercise);
+     * an activity may have several parents and be a parent itself. Loops are refused by the app.
+     */
+    // BEGIN NEW_IN_V9
+    val NEW_IN_V9: List<String> = listOf(
+        "CREATE TABLE activity_parent (child_id INTEGER NOT NULL, parent_id INTEGER NOT NULL, PRIMARY KEY (child_id, parent_id))",
+    )
+    // END NEW_IN_V9
+
     /** The presets, on a fresh install and on the upgrade to 7 alike (editable and removable like any). */
     // BEGIN SEED_TRACKERS
     val SEED_TRACKERS: List<String> = listOf(
@@ -178,7 +191,7 @@ object Schema {
     // END UPGRADE_1_2
 
     /** Everything a fresh install runs (activities are seeded separately, with colors). */
-    fun create(): List<String> = BASE + NEW_IN_V2 + NEW_IN_V3 + NEW_IN_V4 + NEW_IN_V5 + NEW_IN_V6 + NEW_IN_V7 + SEED_MOODS + SEED_TRACKERS + SEED_TRACKERS_V8
+    fun create(): List<String> = BASE + NEW_IN_V2 + NEW_IN_V3 + NEW_IN_V4 + NEW_IN_V5 + NEW_IN_V6 + NEW_IN_V7 + NEW_IN_V9 + SEED_MOODS + SEED_TRACKERS + SEED_TRACKERS_V8
 
     /** Version 1 to 2, in order. The helper runs this, then [upgradeFrom2], inside one transaction. */
     fun upgradeFrom1(): List<String> = NEW_IN_V2 + SEED_MOODS + UPGRADE_1_2
@@ -200,4 +213,7 @@ object Schema {
 
     /** Version 7 to 8: rows only. */
     fun upgradeFrom7(): List<String> = SEED_TRACKERS_V8
+
+    /** Version 8 to 9. */
+    fun upgradeFrom8(): List<String> = NEW_IN_V9
 }

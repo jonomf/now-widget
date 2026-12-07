@@ -79,6 +79,11 @@ object StoreSql {
     const val DELETE_ENTRY_EXTRAS = "DELETE FROM entry_activity WHERE entry_id = ?"
     const val EXTRAS_FOR = "SELECT entry_id, activity_id FROM entry_activity WHERE entry_id IN "
 
+    /** Activity categories (schema v9): what each activity counts toward. Replacing one's parents is CLEAR then ADD each, in one transaction. */
+    const val PARENTS_ALL = "SELECT child_id, parent_id FROM activity_parent ORDER BY child_id, parent_id"
+    const val PARENTS_CLEAR = "DELETE FROM activity_parent WHERE child_id = ?"
+    const val PARENT_ADD = "INSERT OR IGNORE INTO activity_parent (child_id, parent_id) VALUES (?, ?)"
+
     /** Import dedupe: the note of the moment with this key, if any. */
     const val NOTE_AT_KEY = "SELECT text FROM moment WHERE source_key = ? LIMIT 1"
     const val KEY_TAKEN = "SELECT 1 FROM moment WHERE source_key = ? LIMIT 1"

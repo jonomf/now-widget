@@ -7,6 +7,7 @@ import android.app.job.JobService
 import android.content.ComponentName
 import android.content.Context
 import android.net.Uri
+import com.jono.nowwidget.core.Categories
 import com.jono.nowwidget.core.DayData
 import com.jono.nowwidget.core.DayLedger
 import com.jono.nowwidget.core.ExportProtocol
@@ -235,6 +236,8 @@ object ObsidianExport {
         val moods = Store.allMoods(ctx).associateBy { it.id }
         val tags = Store.allTags(ctx).associateBy { it.id }
         val trackers = Store.allTrackers(ctx).associateBy { it.id }
+        /** What each activity counts toward (categories). */
+        val parents: Map<Long, Set<Long>> = Store.actParents(ctx)
         val runningId: Long? = Store.current(ctx)?.id
 
         /** Link title to the title of the note it's bound to by alias. */
@@ -291,6 +294,7 @@ object ObsidianExport {
         return DayData(
             y, m, d, daySpans, dayMoments, TimeZone.getDefault(), lk.notes, health?.sleep, health?.exerciseMs,
             tallies = Store.dayTallies(ctx, dayStart, lk.trackers),
+            categories = Categories.line(Categories.categoryTotals(spans.map { Categories.piece(it) }, lk.parents, dayStart, end)) { lk.acts[it]?.name },
         )
     }
 

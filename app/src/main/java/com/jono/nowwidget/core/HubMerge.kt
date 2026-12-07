@@ -138,13 +138,46 @@ object HubMerge {
         )
     }
 
+    /** What an activity's `parents` become here ([ids], local rows) and what wasn't taken ([kept]). */
+    data class Parents(val ids: List<Long>, val kept: List<String>)
+
+    /**
+     * An activity record's `parents` (the activities it counts toward), for the phone's row [child]
+     * named [name], which has [have] now; [graph] is every activity's parents here. A missing key
+     * means none. [resolve] gives the local row for a gid, or null: a gid the phone doesn't know is
+     * left out (and said). When the record's parents would make a loop here (A counts toward B
+     * counts toward A), the phone keeps what it has. A deletion changes nothing.
+     */
+    fun parents(child: Long, name: String, have: Set<Long>, r: Map<String, Any?>, resolve: (String) -> Long?, graph: Map<Long, Set<Long>>): Parents {
+        if (deleted(r)) return Parents(have.sorted(), emptyList())
+        val kept = ArrayList<String>()
+        val gids = HubRecords.ids(r, "parents")
+        val wanted = ArrayList<Long>()
+        var unknown = 0
+        gids.forEach { g ->
+            val id = resolve(g)
+            if (id == null || id == IDLE) unknown++ else if (id != child) wanted.add(id)
+        }
+        if (unknown > 0) kept.add("left out $unknown of what $name counts toward (not on this phone)")
+        val ok = Categories.allowed(child, wanted, graph)
+        if (ok.size < wanted.distinct().size) {
+            kept.add("kept what $name counts toward (the new choice would loop)")
+            return Parents(have.sorted(), kept)
+        }
+        return Parents(ok.sorted(), kept)
+    }
+
     /**
      * Whether the phone, having applied [incoming], has exactly what it says (in the fields the phone
      * keeps): when it doesn't (something was kept back, or tidied like a pick's choices), the phone
-     * sends its own version back so every device ends up the same.
+     * sends its own version back so every device ends up the same. `parents` is always compared
+     * (it's left out of a record that has none, so its absence on one side is a difference).
      */
     fun same(local: Map<String, Any?>, incoming: Map<String, Any?>): Boolean =
-        HubRecords.hash(local) == HubRecords.hash(incoming.filterKeys { it in local.keys })
+        HubRecords.hash(local) == HubRecords.hash(incoming.filterKeys { it in local.keys || it in ALWAYS_COMPARED })
+
+    /** Optional keys the phone writes only when set: compared even when the phone's record leaves them out. */
+    private val ALWAYS_COMPARED = setOf("parents")
 
     /**
      * Whose activities, links and trackers are taken in: this install's own (edited elsewhere) and the

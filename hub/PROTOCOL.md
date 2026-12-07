@@ -23,7 +23,14 @@ records; a record from another device gets a local row, mapped by its global id.
 
 Fields by kind (ids of other records are global ids; the "doing nothing" activity is `"idle"`):
 
-- `act`: `name emoji color pos show group archived` (`color` is ARGB as a signed 32-bit int)
+- `act`: `name emoji color pos show group archived` (`color` is ARGB as a signed 32-bit int), plus
+  `parents` only when it has some: [act ids] it counts toward (categories: Bike → Exercise and
+  Commute, Exercise → Body), sorted, never itself or `"idle"`. No `parents` key means none, so an
+  activity with none has exactly the record and hash it had before categories. `show: false` is an
+  activity with no button: a category-only name (Exercise), still addable to an entry as an extra.
+  Parents can have parents; a loop is never allowed (a device refuses a choice that would make one).
+  A category's time is the union of the time of every entry with an activity that is it or counts
+  toward it (primary or extras), so overlaps never count twice; idle never counts.
 - `link`: `title kind emoji pos pinned archived` (`kind`: `person place context other`)
 - `mood`: `name level emoji pos archived` (level 1 best … 5 worst, as in Daylio)
 - `tag`: `name emoji pos archived` (feeling words)
@@ -61,8 +68,17 @@ fields); the phone applies another device's version by its own rules and, when i
 back, sends its own version back so every device ends up with it: nothing is ever deleted (a
 deletion archives), a link that's a vault note keeps its `title`, a tracker with readings keeps its
 `kind` and `unit`, an existing tracker keeps its `preset`, a new tracker gets a `preset` only if no
-tracker has it yet, and a new record whose name is already taken on the phone isn't taken in. Moods
-and feeling words are made on the phone only.
+tracker has it yet, and a new record whose name is already taken on the phone isn't taken in. An
+activity's `parents` are taken after every record of the batch (so a parent made in the same sync
+is found): ids the phone doesn't have are left out, and a choice that would make a loop keeps the
+phone's parents; either way the phone sends its version back. Moods and feeling words are made on
+the phone only.
+
+Unknown keys: both devices ignore a key they don't know. Builds from before categories (phone build
+29, PC build 15) take an `act` with `parents` as if it had none and don't send anything back for it
+(the phone compares only the keys it writes; the PC edits by copying the whole latest record, so it
+keeps `parents`). An older phone that later changes that activity itself sends it without
+`parents`, which then wins as the newer version: update both before setting categories up.
 
 ## Merging
 

@@ -215,6 +215,27 @@ def test_extras():
     check(db.execute('SELECT entry_id, activity_id FROM entry_activity').fetchall() == [(2, 2)], 'extras go with their entry')
 
 
+# --- Activity categories (schema v9) ---
+
+def test_parents():
+    db = fresh_v2()
+    # Bike counts toward Exercise and Commute; Swim toward Exercise.
+    for args in ((5, 2), (5, 3), (5, 2), (6, 2)):
+        db.execute(SQL['PARENT_ADD'], args)
+    check(db.execute(SQL['PARENTS_ALL']).fetchall() == [(5, 2), (5, 3), (6, 2)], 'parents once each, in order')
+    # Replacing Bike's parents in one transaction; a failure half way leaves them as they were.
+    db.execute('BEGIN')
+    db.execute(SQL['PARENTS_CLEAR'], (5,))
+    db.execute(SQL['PARENT_ADD'], (5, 3))
+    db.execute('ROLLBACK')
+    check(db.execute(SQL['PARENTS_ALL']).fetchall() == [(5, 2), (5, 3), (6, 2)], 'a rolled-back replace changes nothing')
+    db.execute('BEGIN')
+    db.execute(SQL['PARENTS_CLEAR'], (5,))
+    db.execute(SQL['PARENT_ADD'], (5, 3))
+    db.execute('COMMIT')
+    check(db.execute(SQL['PARENTS_ALL']).fetchall() == [(5, 3), (6, 2)], "a replace touches only that activity's parents")
+
+
 # --- Daylio import ---
 
 PREDEF = {1: 'rad', 2: 'good', 3: 'meh', 4: 'bad', 5: 'awful'}
@@ -652,6 +673,7 @@ def main():
     test_mentions()
     test_link_merge()
     test_extras()
+    test_parents()
     test_import()
     test_export_days()
     test_change_reach()
@@ -664,7 +686,7 @@ def main():
     test_readings()
     test_hub_note_hand_back()
     print(f'{len(failures)} failures' if failures else
-          f'PASS: {len(SQL)} statements from StoreSql.kt; delete detaches moments; sticky context; check-in flow defaults and uses; free-written titles; mention index; link merge; extra activities; '
+          f'PASS: {len(SQL)} statements from StoreSql.kt; delete detaches moments; sticky context; check-in flow defaults and uses; free-written titles; mention index; link merge; extra activities; activity categories; '
           'import dedupe (re-import, same-minute notes, native feelings); rollback on failure; '
           'export dirty days, change counters and hashes; change reach; calendar and Toggl records by day; areas; vault cache; alias binding and rename; v2 links stay chips; tracker readings (range, running entry, idle, edits, hub keeps readings)')
     sys.exit(1 if failures else 0)

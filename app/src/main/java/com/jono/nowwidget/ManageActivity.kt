@@ -15,7 +15,9 @@ import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.Spinner
 import android.widget.TextView
+import android.widget.Toast
 import com.jono.nowwidget.core.Act
+import com.jono.nowwidget.core.Categories
 import com.jono.nowwidget.core.FeelingTag
 import com.jono.nowwidget.core.Link
 import com.jono.nowwidget.core.LinkKind
@@ -155,13 +157,18 @@ class ManageActivity : Activity() {
                 }
             }
             else -> {
-                hint.text = "Tap one to edit it. Your order sets where its button goes."
+                hint.text = "Tap one to edit it. Your order sets where its button goes. An activity can count toward others (Bike → Exercise), for their totals in Stats and the (now) notes."
                 addButton.text = "Add activity"
-                val items = Store.allActs(this).filter { !it.archived }
+                val all = Store.allActs(this)
+                val names = all.associate { it.id to it.name }
+                val parents = Store.actParents(this)
+                val items = all.filter { !it.archived }
                 val ids = items.map { it.id }
                 items.forEachIndexed { i, a ->
                     val label = a.emoji + " " + a.name + if (a.show) "" else " (no button)"
-                    list.addView(row(label, a.group, a.color, i, ids, "activity") { editAct(a) })
+                    val toward = parents[a.id].orEmpty().mapNotNull { names[it] }.sorted()
+                    val sub = listOfNotNull(a.group.ifBlank { null }, if (toward.isEmpty()) null else "→ " + toward.joinToString(", ")).joinToString(" · ")
+                    list.addView(row(label, sub, a.color, i, ids, "activity") { editAct(a) })
                 }
             }
         }
@@ -251,13 +258,36 @@ class ManageActivity : Activity() {
         val emoji = field("Emoji", a?.emoji ?: "")
         val group = field("Group (like Work or Play)", a?.group ?: "")
         val show = CheckBox(this).apply {
-            text = "Show a button for this"
+            text = "Show as a button"
             isChecked = a?.show ?: true
         }
         box.addView(name)
         box.addView(emoji)
         box.addView(group)
         box.addView(show)
+        box.addView(note("Off for a name that only gathers others, like Exercise: it still adds up their time, and Doing → Add in the expand panel can put it on an entry."))
+
+        // Counts toward: other activities (several allowed), never one that already counts toward this one.
+        val acts = Store.allActs(this)
+        val graph = Store.actParents(this)
+        val mine = a?.let { graph[it.id] }.orEmpty()
+        val byId = acts.associateBy { it.id }
+        val choices = Categories.choices(a?.id, acts.filter { !it.archived || it.id in mine }.map { it.id }, graph)
+        val toward = ArrayList<Pair<Long, CheckBox>>()
+        box.addView(label("Counts toward"))
+        box.addView(note("Its time also counts for these. Bike → Exercise and Commute: every ride is both. Only sometimes a commute? Leave Commute off and add it to that ride with Doing → Add."))
+        choices.mapNotNull { byId[it] }.forEach { c ->
+            val cb = CheckBox(this).apply {
+                text = c.emoji + " " + c.name + (if (c.archived) " (removed)" else if (!c.show) " (no button)" else "")
+                isChecked = c.id in mine
+            }
+            box.addView(cb)
+            toward.add(c.id to cb)
+        }
+        if (a != null) {
+            val below = Categories.descendants(a.id, graph).mapNotNull { byId[it]?.name }.sorted()
+            if (below.isNotEmpty()) box.addView(note("Counted here: " + below.joinToString(", ") + ". These can't be picked above (that would go round in a loop)."))
+        }
 
         var color = a?.color ?: PALETTE[Store.allActs(this).size % PALETTE.size]
         val swatches = ArrayList<Pair<View, Int>>()
@@ -291,7 +321,10 @@ class ManageActivity : Activity() {
                 val n = name.text.toString().trim()
                 if (n.isNotEmpty()) {
                     val e = Fmt.firstGrapheme(emoji.text.toString()).ifBlank { n.take(1).uppercase() }
-                    Store.saveAct(this, a?.id, n, e, color, group.text.toString().trim(), show.isChecked)
+                    val id = Store.saveAct(this, a?.id, n, e, color, group.text.toString().trim(), show.isChecked)
+                    val wanted = toward.filter { it.second.isChecked }.map { it.first }
+                    val saved = Store.setParents(this, id, wanted)
+                    if (saved.size < wanted.size) Toast.makeText(this, "Left out what would go round in a loop", Toast.LENGTH_SHORT).show()
                     changed()
                 }
             }

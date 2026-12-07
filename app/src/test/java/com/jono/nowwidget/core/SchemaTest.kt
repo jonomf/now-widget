@@ -9,7 +9,7 @@ import org.junit.Test
 class SchemaTest {
     @Test
     fun oneStatementPerString() {
-        (Schema.create() + Schema.upgradeFrom1() + Schema.upgradeFrom2() + Schema.upgradeFrom3() + Schema.upgradeFrom4() + Schema.upgradeFrom5() + Schema.upgradeFrom6() + Schema.upgradeFrom7()).forEach { s ->
+        (Schema.create() + Schema.upgradeFrom1() + Schema.upgradeFrom2() + Schema.upgradeFrom3() + Schema.upgradeFrom4() + Schema.upgradeFrom5() + Schema.upgradeFrom6() + Schema.upgradeFrom7() + Schema.upgradeFrom8()).forEach { s ->
             assertFalse(s, s.contains(";"))
             assertTrue(s, s.startsWith("CREATE") || s.startsWith("INSERT") || s.startsWith("ALTER"))
         }
@@ -33,16 +33,26 @@ class SchemaTest {
         assertEquals(Schema.SEED_TRACKERS, Schema.create().filter { it in Schema.SEED_TRACKERS })
         assertEquals(Schema.SEED_TRACKERS_V8, Schema.upgradeFrom7())
         assertEquals(Schema.SEED_TRACKERS_V8, Schema.create().takeLast(Schema.SEED_TRACKERS_V8.size))
-        assertEquals(8, Schema.VERSION)
+        assertEquals(Schema.NEW_IN_V9, Schema.create().filter { it in Schema.NEW_IN_V9 })
+        assertEquals(Schema.NEW_IN_V9, Schema.upgradeFrom8())
+        assertEquals(9, Schema.VERSION)
     }
 
     @Test
     fun upgradeNeverDropsOrRewritesOldData() {
-        (Schema.upgradeFrom1() + Schema.upgradeFrom2() + Schema.upgradeFrom3() + Schema.upgradeFrom4() + Schema.upgradeFrom5() + Schema.upgradeFrom6() + Schema.upgradeFrom7()).forEach { s ->
+        (Schema.upgradeFrom1() + Schema.upgradeFrom2() + Schema.upgradeFrom3() + Schema.upgradeFrom4() + Schema.upgradeFrom5() + Schema.upgradeFrom6() + Schema.upgradeFrom7() + Schema.upgradeFrom8()).forEach { s ->
             val u = s.uppercase()
             assertFalse(s, u.startsWith("DROP") || u.startsWith("DELETE") || u.startsWith("UPDATE"))
             assertFalse(s, u.startsWith("INSERT INTO PERSON") || u.startsWith("INSERT INTO ENTRY "))
         }
+    }
+
+    @Test
+    fun v9IsOneNewTableAndSeedsNoParents() {
+        assertEquals(1, Schema.NEW_IN_V9.size)
+        assertTrue(Schema.NEW_IN_V9[0].startsWith("CREATE TABLE activity_parent "))
+        assertTrue(Schema.NEW_IN_V9[0].contains("PRIMARY KEY (child_id, parent_id)"))
+        assertFalse((Schema.create() + Schema.upgradeFrom8()).any { it.contains("INSERT INTO activity_parent") })
     }
 
     @Test

@@ -2,6 +2,7 @@ package com.jono.nowwidget
 
 import android.Manifest
 import android.app.Activity
+import android.app.DatePickerDialog
 import android.appwidget.AppWidgetManager
 import android.content.ComponentName
 import android.content.Intent
@@ -18,6 +19,7 @@ import android.widget.ScrollView
 import android.widget.Switch
 import android.widget.TextView
 import android.widget.Toast
+import com.jono.nowwidget.core.Categories
 import com.jono.nowwidget.core.Csv
 import com.jono.nowwidget.core.Daylio
 import com.jono.nowwidget.core.DiaryDay
@@ -50,6 +52,12 @@ class MainActivity : Activity() {
     private lateinit var hub: HubSection
     private lateinit var recap: RecapSection
     private var periodDays = 1
+    private lateinit var catButtons: List<Button>
+    private lateinit var catStats: LinearLayout
+    /** Categories: 0 this week, 1 this month, 2 the chosen range ([rangeFrom]..[rangeTo], diary day starts, both included). */
+    private var catPeriod = 0
+    private var rangeFrom = 0L
+    private var rangeTo = 0L
     private val redraw: () -> Unit = { runOnUiThread { refresh() } }
     private val redrawObsidian: () -> Unit = { runOnUiThread { obsidian.refresh() } }
     private val redrawCalendar: () -> Unit = { runOnUiThread { calendar.refresh() } }
@@ -93,6 +101,19 @@ class MainActivity : Activity() {
         col.addView(periods)
         stats = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         col.addView(stats)
+
+        // --- Categories: activities others count toward (Bike → Exercise) ---
+        col.addView(subheading("Categories"))
+        val catRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        catButtons = listOf("This week", "This month", "Range…").mapIndexed { i, label ->
+            Button(this).apply {
+                text = label
+                setOnClickListener { if (i == 2) pickRange() else { catPeriod = i; refresh() } }
+            }.also { catRow.addView(it, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)) }
+        }
+        col.addView(catRow)
+        catStats = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        col.addView(catStats)
         col.addView(button("Timeline and edits") { startActivity(Intent(this, TimelineActivity::class.java)) })
         col.addView(button("Recap: fill in today's gaps") { startActivity(Intent(this, RecapActivity::class.java)) })
 
@@ -311,6 +332,65 @@ class MainActivity : Activity() {
         }
         periodButtons.forEachIndexed { i, b -> b.alpha = if (listOf(1, 7, 30)[i] == periodDays) 1f else 0.55f }
         drawStats(s.now)
+        catButtons.forEachIndexed { i, b -> b.alpha = if (i == catPeriod) 1f else 0.55f }
+        drawCategories(s.now)
+    }
+
+    /** Range…: the first day, then the last (both included). */
+    private fun pickRange() {
+        fun ask(title: String, at: Long, done: (Long) -> Unit) {
+            val c = Calendar.getInstance().apply { timeInMillis = at }
+            DatePickerDialog(this, { _, y, m, d -> done(DiaryDay.startOf(y, m + 1, d)) },
+                c.get(Calendar.YEAR), c.get(Calendar.MONTH), c.get(Calendar.DAY_OF_MONTH)).apply {
+                setTitle(title)
+                datePicker.maxDate = System.currentTimeMillis()
+                show()
+            }
+        }
+        val today = Fmt.today()
+        ask("From", if (rangeFrom > 0L) rangeFrom else Categories.monthStart(today)) { from ->
+            ask("To", maxOf(from, if (rangeTo > 0L) rangeTo else today)) { to ->
+                rangeFrom = minOf(from, to)
+                rangeTo = maxOf(from, to)
+                catPeriod = 2
+                refresh()
+            }
+        }
+    }
+
+    /**
+     * Time per category (an activity others count toward) in the chosen period: the union of every
+     * entry that counts toward it, so "Bike + Commute" and overlaps never count twice. Categories with
+     * no time are listed after.
+     */
+    private fun drawCategories(now: Long) {
+        catStats.removeAllViews()
+        val today = Fmt.today()
+        if (catPeriod == 2 && rangeFrom == 0L) catPeriod = 0
+        val from = when (catPeriod) {
+            0 -> Categories.weekStart(today)
+            1 -> Categories.monthStart(today)
+            else -> rangeFrom
+        }
+        val to = if (catPeriod == 2) minOf(DiaryDay.add(rangeTo, 1), now) else now
+        val last = if (catPeriod == 2) rangeTo else today
+        catStats.addView(note(Fmt.day(from) + (if (last > from) " – " + (if (last == today) "today" else Fmt.day(last)) else "")))
+        val parents = Store.actParents(this)
+        val cats = Categories.withChildren(parents)
+        if (cats.isEmpty()) {
+            catStats.addView(note("None yet. In Customize → Activities, open one and tick what it counts toward (say Bike → Exercise, Train → Commute). A category can be an activity with no button."))
+            return
+        }
+        val acts = Store.allActs(this).associateBy { it.id }
+        val spans = if (to > from) Store.spans(this, from, to) else emptyList()
+        val totals = Categories.categoryTotals(spans.map { Categories.piece(it) }, parents, from, to)
+        val clock = Together.clockTotal(spans)
+        val named = cats.mapNotNull { id -> acts[id]?.let { id to it } }
+        named.filter { (totals[it.first] ?: 0L) > 0L }
+            .sortedWith(compareByDescending<Pair<Long, com.jono.nowwidget.core.Act>> { totals[it.first] ?: 0L }.thenBy { it.second.name.lowercase() })
+            .forEach { (id, a) -> catStats.addView(statRow(a.emoji + " " + a.name, totals[id] ?: 0L, clock, a.color)) }
+        val none = named.filter { (totals[it.first] ?: 0L) == 0L }.map { it.second.name }.sorted()
+        if (none.isNotEmpty()) catStats.addView(note("No time yet: " + none.joinToString(", ")))
     }
 
     private fun drawStats(now: Long) {

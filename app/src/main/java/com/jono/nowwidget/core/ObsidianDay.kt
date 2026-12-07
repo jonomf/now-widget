@@ -72,6 +72,8 @@ data class DayData(
     val exerciseMs: Long? = null,
     /** The trackers' day totals ("Water 6 · Caffeine 2 · Meds ✓", see [Tallies]); null when none. */
     val tallies: String? = null,
+    /** The activity categories' time that day ("Exercise 1h 20m · Commute 45m", see [Categories.line]); null when none. */
+    val categories: String? = null,
 )
 
 /**
@@ -303,11 +305,14 @@ object ObsidianDay {
         val sleepMs = d.sleep?.ms?.takeIf { it > 0 }
         val exercise = d.exerciseMs?.takeIf { it > 0 }
         val tallies = d.tallies?.replace("\r", " ")?.replace("\n", " ")?.trim()?.takeIf { it.isNotEmpty() }
-        if (totals.isNotEmpty() || sleepMs != null || exercise != null || tallies != null) {
+        val categories = d.categories?.replace("\r", " ")?.replace("\n", " ")?.trim()?.takeIf { it.isNotEmpty() }
+        if (totals.isNotEmpty() || sleepMs != null || exercise != null || tallies != null || categories != null) {
             out.add("")
             out.add("## totals")
             if (totals.isNotEmpty()) out.add("- " + totals.entries.sortedByDescending { it.value }
                 .joinToString(" · ") { (g, ms) -> g + " " + formatDuration(ms) })
+            // Activities that others count toward ("Bike → Exercise"), right under the groups.
+            if (categories != null) out.add("- $categories")
             if (sleepMs != null) out.add("- Sleep " + Sleep.duration(sleepMs))
             if (exercise != null) out.add("- Exercise " + formatDuration(exercise))
             if (tallies != null) out.add("- $tallies")
