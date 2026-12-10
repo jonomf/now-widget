@@ -101,12 +101,63 @@ object HubRestore {
 
     /**
      * What a restore takes in, newest version of each id, in a dependency-safe order: definitions
-     * ([ORDER]) first, then entries, then moments (a moment can point at an entry). `day` records
-     * (rendered notes) and kinds this build doesn't know are left out.
+     * ([ORDER]) first, then entries, then moments (a moment can point at an entry). Within each kind
+     * the adopted device's ([dev]) own records come first, so its rows are settled before another
+     * device's record of the same name is matched against them. `day` records (rendered notes) and
+     * kinds this build doesn't know are left out.
      */
-    fun order(records: List<Map<String, Any?>>): List<Map<String, Any?>> =
+    fun order(records: List<Map<String, Any?>>, dev: String? = null): List<Map<String, Any?>> =
         newest(records).values.filter { HubRecords.str(it, "k") in ORDER }
-            .sortedBy { ORDER.indexOf(HubRecords.str(it, "k")) }
+            .sortedWith(compareBy<Map<String, Any?>>({ ORDER.indexOf(HubRecords.str(it, "k")) }, { if (dev != null && deviceOf(HubRecords.str(it, "id") ?: "") == dev) 0 else 1 }))
+
+    /**
+     * How far above the highest id in use each table's next id goes after a restore: far enough that
+     * the old install, if it's somehow still running under the same id, and this one never hand out
+     * the same row ids (and so never the same record ids).
+     */
+    const val ID_GAP = 1_000_000L
+
+    /** A table's next-id counter after a restore: above [maxUsed] by [ID_GAP]. */
+    fun counter(maxUsed: Long): Long = maxOf(0L, maxUsed) + ID_GAP
+
+    /**
+     * The (now) notes the old install sent for the PC (its newest `day` record per day, not deleted),
+     * as this phone remembers what it sent: so a restored day whose note renders the same isn't sent
+     * again. Only the fields the phone keeps are needed (id, day, hash, version).
+     */
+    fun dayNotes(records: List<Map<String, Any?>>, dev: String): List<HubDayNotes.Sent> =
+        newest(records).values.filter { HubRecords.str(it, "k") == "day" && !HubRecords.bool(it, "del") }.mapNotNull { r ->
+            val gid = HubRecords.str(r, "id") ?: return@mapNotNull null
+            if (deviceOf(gid) != dev) return@mapNotNull null
+            val day = HubRecords.str(r, "day")?.takeIf { HubRecords.isDayKey(it) && gid == HubRecords.dayId(dev, it) } ?: return@mapNotNull null
+            val hash = HubRecords.str(r, "hash")?.takeIf { it.isNotEmpty() } ?: return@mapNotNull null
+            HubDayNotes.Sent(day, gid, hash, HubRecords.long(r, "v") ?: 0L)
+        }.sortedBy { it.gid }
+
+    /**
+     * A `day` row as a restore keeps it in memory: everything but the note's text (it can be 50,000
+     * characters, and only [dayNotes] reads these). Other rows are kept whole.
+     */
+    fun slim(r: Map<String, Any?>): Map<String, Any?> =
+        if (HubRecords.str(r, "k") == "day") r.filterKeys { it in DAY_KEYS } else r
+
+    private val DAY_KEYS = setOf("k", "id", "v", "dev", "del", "day", "hash", "seq")
+
+    /**
+     * The day field of a sync row a restore planned (a record mapped onto a row here, not taken in
+     * yet): such a row is never sent; taking the record in (or giving up on it) gives it a hash.
+     */
+    const val PLANNED = "planned"
+
+    /** Whether the ordinary sync may send the row it remembers under [day] with [hash]: never a planned one. */
+    fun sendable(day: String): Boolean = day != PLANNED
+
+    /**
+     * Whether a restore run is done: only when every one of the adopted device's own records was
+     * taken in (another device's that can't be taken in are left, as in any sync). Otherwise the
+     * restore stays under way and the next sync tries again.
+     */
+    fun finished(ownFailed: Int): Boolean = ownFailed == 0
 
     // --- Definitions: which row each of the old install's records lands on ---
 
@@ -160,16 +211,14 @@ object HubRestore {
     ): Plan {
         val localIds = locals.map { it.id }.toSet()
         val targets = LinkedHashMap<String, Target>()
-        val taken = HashSet<Long>(claimed)
+        // Rows a record of this device was already given (a restore carrying on) are never handed to another.
+        val taken = HashSet<Long>(claimed + mapped.values.filter { it != 0L })
         fun suffix(gid: String) = HubRecords.ownLocal(dev, letter, gid)
         // Already given a row.
         for (r in remotes) {
             val id = mapped[r.gid] ?: continue
             if (id == 0L) targets[r.gid] = Target.Gone
-            else if (id in localIds && id !in taken) {
-                targets[r.gid] = Target.Existing(id)
-                taken.add(id)
-            }
+            else if (id in localIds) targets[r.gid] = Target.Existing(id)
         }
         val todo = remotes.filter { it.gid !in targets }
             .sortedWith(compareBy<Remote>({ suffix(it.gid) ?: Long.MAX_VALUE }, { it.gid }))
@@ -209,7 +258,7 @@ object HubRestore {
             targets[r.gid] = Target.New(id)
         }
         // Rows nothing names whose own id the hub uses for something else: a fresh id each.
-        val named = targets.values.mapNotNull { (it as? Target.Existing)?.id }.toSet() + claimed
+        val named = targets.values.mapNotNull { (it as? Target.Existing)?.id }.toSet() + claimed + mapped.values
         val hubIds = (remotes.map { it.gid } + mapped.keys).toSet()
         val reserved = LinkedHashMap<Long, String>()
         for (l in locals.sortedBy { it.id }) {

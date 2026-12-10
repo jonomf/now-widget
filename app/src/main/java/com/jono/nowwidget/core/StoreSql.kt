@@ -241,7 +241,7 @@ object StoreSql {
     /** A tracker taken in by a restore gets its preset (preset, id). */
     const val RESTORE_TRACKER_PRESET = "UPDATE tracker SET preset = ? WHERE id = ?"
 
-    /** Entries and moments, for "is the log empty". */
-    const val LOG_COUNTS = "SELECT (SELECT COUNT(*) FROM entry), (SELECT COUNT(*) FROM moment)"
+    /** 1 when the log has any entry or moment (a restore is only for an empty one). */
+    const val LOG_ANY = "SELECT EXISTS (SELECT 1 FROM entry) OR EXISTS (SELECT 1 FROM moment)"
     // END STORE_SQL
 }

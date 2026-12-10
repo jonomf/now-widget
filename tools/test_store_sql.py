@@ -713,7 +713,7 @@ def test_hub_moods_and_words():
 
 def test_hub_restore_rows():
     db = fresh_v2()
-    check(one(db, SQL['LOG_COUNTS']) == 0, 'a fresh install has no entries')
+    check(one(db, SQL['LOG_ANY']) == 0, 'a fresh install has no entries')
     # Rows made ahead at the plan's ids, archived and blank; a second run changes nothing.
     for name, table in (('RESTORE_ACT_ROW', 'activity'), ('RESTORE_LINK_ROW', 'link'), ('RESTORE_MOOD_ROW', 'mood'),
                         ('RESTORE_TAG_ROW', 'feeling_tag'), ('RESTORE_TRACKER_ROW', 'tracker')):
@@ -739,7 +739,10 @@ def test_hub_restore_rows():
     # Entries and moments go in at their own ids.
     db.execute("INSERT INTO entry (id, activity_id, start_ms) VALUES (812, 1, 7)")
     check(one(db, 'SELECT start_ms FROM entry WHERE id = 812') == 7, 'an entry at its own id')
-    check(db.execute(SQL['LOG_COUNTS']).fetchone() == (2, 0), 'log counts')
+    check(one(db, SQL['LOG_ANY']) == 1, 'an entry makes the log non-empty')
+    db2 = fresh_v2()
+    db2.execute("INSERT INTO moment (ts, kind) VALUES (1, 'note')")
+    check(one(db2, SQL['LOG_ANY']) == 1, 'a moment makes the log non-empty')
     t = one(db, "SELECT id FROM tracker WHERE preset = 'water'")
     db.execute(SQL['RESTORE_TRACKER_PRESET'], ('water', 40))
     check(one(db, 'SELECT preset FROM tracker WHERE id = 40') == 'water' and t is not None, 'preset set')

@@ -210,4 +210,66 @@ class HubRestoreTest {
         assertNull(HubRestore.State.decode(null))
         assertNull(HubRestore.State.decode("pc-1|x"))
     }
+
+    // --- Review: resume, own-first, counters, notes, finishing ---
+
+    @Test fun aResumeNeverHandsAMappedRowToAnotherRecord() {
+        // Row 2 was given to $old:a:9 ("Eat") earlier; that record isn't in this read (say, the hub
+        // was read part way): row 2 still mustn't be matched by name to $old:a:2.
+        val remotes = listOf(HubRestore.Remote("$old:a:1", "Sleep"), HubRestore.Remote("$old:a:2", "Eat"))
+        val p = HubRestore.planDefs(old, 'a', seeds, remotes, mapped = mapOf("$old:a:9" to 2L))
+        assertEquals(HubRestore.Target.Existing(1), p.targets["$old:a:1"])
+        assertEquals(HubRestore.Target.New(10), p.targets["$old:a:2"])
+        assertTrue(p.reserved.isEmpty()) // row 2 is named (by $old:a:9)
+    }
+
+    @Test fun ownRecordsComeFirstWithinEachKind() {
+        val records = listOf(
+            rec("$pc:a:1", "act", 1),
+            rec("$old:e:1", "entry", 1),
+            rec("$old:a:1", "act", 1),
+            rec("$pc:e:1", "entry", 1),
+            rec("ph-older1:n:1", "moment", 1),
+            rec("$old:n:1", "moment", 1),
+        )
+        assertEquals(
+            listOf("$old:a:1", "$pc:a:1", "$old:e:1", "$pc:e:1", "$old:n:1", "ph-older1:n:1"),
+            HubRestore.order(records, old).map { it["id"] },
+        )
+    }
+
+    @Test fun countersGoFarAboveEveryIdInUse() {
+        assertEquals(1_000_812L, HubRestore.counter(812L))
+        assertEquals(HubRestore.ID_GAP, HubRestore.counter(0L))
+        assertEquals(HubRestore.ID_GAP, HubRestore.counter(-5L))
+    }
+
+    @Test fun theOldInstallsNotesAreRememberedSoTheyArentResent() {
+        val records = listOf(
+            rec("$old:d:2026-12-1", "day", 10, extra = mapOf("day" to "2026-12-1", "hash" to "aa")),
+            rec("$old:d:2026-12-1", "day", 20, extra = mapOf("day" to "2026-12-1", "hash" to "bb")),
+            rec("$old:d:2026-12-2", "day", 30, del = true),
+            rec("$old:d:2026-12-3", "day", 40, extra = mapOf("day" to "2026-12-4", "hash" to "cc")), // day doesn't match its id
+            rec("ph-older1:d:2026-12-1", "day", 50, extra = mapOf("day" to "2026-12-1", "hash" to "dd")),
+        )
+        assertEquals(listOf(HubDayNotes.Sent("2026-12-1", "$old:d:2026-12-1", "bb", 20)), HubRestore.dayNotes(records, old))
+    }
+
+    @Test fun dayRowsAreKeptWithoutTheirText() {
+        val day = rec("$old:d:2026-12-1", "day", 10, extra = mapOf("day" to "2026-12-1", "hash" to "aa", "text" to "long note", "prev" to "x"))
+        assertEquals(setOf("k", "id", "v", "dev", "day", "hash"), HubRestore.slim(day).keys)
+        val entry = rec("$old:e:1", "entry", 1, extra = mapOf("title" to "t"))
+        assertEquals(entry, HubRestore.slim(entry))
+    }
+
+    @Test fun finishesOnlyWhenEveryOwnRecordIsIn() {
+        assertTrue(HubRestore.finished(0))
+        assertFalse(HubRestore.finished(1))
+    }
+
+    @Test fun plannedRowsAreNeverSent() {
+        assertFalse(HubRestore.sendable(HubRestore.PLANNED))
+        assertTrue(HubRestore.sendable(""))
+        assertTrue(HubRestore.sendable("2026-12-1"))
+    }
 }

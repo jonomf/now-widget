@@ -88,6 +88,9 @@ object HubPrefs {
 
     fun finishRestore(ctx: Context) = p(ctx).edit().remove("hub_restore").commit()
 
+    /** Gives up on a restore: no longer carried on, and syncing off until he turns it on again. */
+    fun cancelRestore(ctx: Context) = p(ctx).edit().remove("hub_restore").putBoolean("hub_on", false).commit()
+
     fun lastSync(ctx: Context): Long = p(ctx).getLong("hub_last", 0L)
     fun lastResult(ctx: Context): String = p(ctx).getString("hub_result", "") ?: ""
     fun error(ctx: Context): String = p(ctx).getString("hub_error", "") ?: ""
@@ -328,11 +331,13 @@ object HubSync {
         val out = ArrayList<Out>()
 
         fun consider(letter: Char, localId: Long, day: String, gid: String, rec: Map<String, Any?>) {
+            // A row a restore planned and never took in: never sent over the hub's record.
+            if (!HubRestore.sendable(ids.rows[gid]?.day ?: "")) return
             val h = HubRecords.hash(rec)
             if (ids.rows[gid]?.hash != h) out.add(Out(gid, letter, localId, day, rec, h, false))
         }
         fun tombstone(r: Store.HubRow) {
-            if (r.hash != "-") out.add(Out(r.gid, r.letter, 0L, r.day, HubRecords.tombstone(r.gid, HubRecords.kindOf(r.letter)), "-", true))
+            if (r.hash != "-" && HubRestore.sendable(r.day)) out.add(Out(r.gid, r.letter, 0L, r.day, HubRecords.tombstone(r.gid, HubRecords.kindOf(r.letter)), "-", true))
         }
 
         // 1. What changed here: the small tables, whole.
@@ -874,16 +879,17 @@ object HubSync {
         var requests = 0
         var more: Boolean
         do {
-            val res = HubClient.post(url, HubJson.write(mapOf("key" to key, "dev" to dev, "push" to emptyList<Any>(), "since" to since, "limit" to 1000L, "epoch" to epoch)))
+            val res = HubClient.post(url, HubJson.write(mapOf("key" to key, "dev" to dev, "push" to emptyList<Any>(), "since" to since, "limit" to 500L, "epoch" to epoch)))
             HubRecords.long(res, "epoch")?.let { e ->
                 // The hub answered from its start: what was read before is another log's.
                 if (e != epoch && requests > 0) out.clear()
                 epoch = e
             }
-            (res["changes"] as? List<*>)?.forEach { c -> @Suppress("UNCHECKED_CAST") (c as? Map<String, Any?>)?.let { out.add(it) } }
+            // A rendered note's text isn't needed (and can be long): only its id, version and hash.
+            (res["changes"] as? List<*>)?.forEach { c -> @Suppress("UNCHECKED_CAST") (c as? Map<String, Any?>)?.let { out.add(HubRestore.slim(it)) } }
             since = HubRecords.long(res, "seq") ?: since
             more = res["more"] == true
-            if (++requests > 5_000) throw HubException("The hub's log is too long to read in one go")
+            if (++requests > 10_000) throw HubException("The hub's log is too long to read in one go")
         } while (more)
         return Pulled(out, since, epoch)
     }
@@ -894,8 +900,11 @@ object HubSync {
      * or a restore is under way.
      */
     fun restoreOffered(ctx: Context): Boolean {
-        val (e, m) = Store.logCounts(ctx)
-        return HubRestore.offered(HubPrefs.url(ctx) != null && HubPrefs.key(ctx) != null, e, m, HubPrefs.restoreState(ctx) != null)
+        val restoring = HubPrefs.restoreState(ctx) != null
+        val hubSet = HubPrefs.url(ctx) != null && HubPrefs.key(ctx) != null
+        if (!hubSet) return false
+        val empty = restoring || Store.logEmpty(ctx)
+        return HubRestore.offered(hubSet, if (empty) 0L else 1L, 0L, restoring)
     }
 
     /** The phone installs in the hub other than this one (one read of the whole log). Network: call off the main thread. */
@@ -918,10 +927,18 @@ object HubSync {
         }
         val self = HubPrefs.device(ctx)
         if (!HubRestore.isPhone(target) || target == self) throw HubException("That isn't another phone install")
-        val (e, m) = Store.logCounts(ctx)
-        if (e + m > 0L) throw HubException("Restoring is only for a phone that hasn't logged anything yet")
+        val notEmpty = "Restoring is only for a phone that hasn't logged anything yet"
+        if (!Store.logEmpty(ctx)) throw HubException(notEmpty)
         val pulled = pullAll(url, key, self, HubPrefs.epoch(ctx))
         if (HubRestore.devices(pulled.records, self).none { it.dev == target }) throw HubException("$target isn't in the hub")
+        // Still empty after the read (a tap meanwhile stops it), and in the same step the entry and
+        // moment counters go far above the old install's ids, so no tap from now on takes one of them.
+        val gids = pulled.records.mapNotNull { HubRecords.str(it, "id") }
+        val counters = mapOf(
+            table(HubRecords.ENTRY) to HubRestore.counter(HubRestore.maxOwnId(target, HubRecords.ENTRY, gids)),
+            table(HubRecords.MOMENT) to HubRestore.counter(HubRestore.maxOwnId(target, HubRecords.MOMENT, gids)),
+        )
+        if (!Store.hubRestoreClaim(ctx, counters)) throw HubException(notEmpty)
         // From here on this phone is [target]; an interruption carries on at the next sync.
         val st = HubRestore.State(target, self)
         HubPrefs.adopt(ctx, st)
@@ -956,7 +973,7 @@ object HubSync {
     private fun restoreRun(ctx: Context, url: String, key: String, st: HubRestore.State, pulled: Pulled?) {
         val dev = st.target
         val p = pulled ?: pullAll(url, key, dev, HubPrefs.epoch(ctx))
-        val records = HubRestore.order(p.records)
+        val records = HubRestore.order(p.records, dev)
         val allGids = records.mapNotNull { HubRecords.str(it, "id") }
 
         // 2. The plan.
@@ -995,20 +1012,22 @@ object HubSync {
                     is HubRestore.Target.New -> t.id.also { placeholders.add(letter to it) }
                     else -> continue
                 }
-                // Version 0: the record's own version is newer, so it's taken in below.
-                if (have == null || have.localId != at) rows.add(Store.HubRow(gid, letter, at, "", "", 0L))
+                // Version 0: the record's own version is newer, so it's taken in below. Planned: never
+                // sent until it's taken in (a restore given up keeps the row as it stands).
+                if (have == null || have.localId != at) rows.add(Store.HubRow(gid, letter, at, HubRestore.PLANNED, "", 0L))
             }
             // Sent under a fresh id later (hash "" until then), never over one of the hub's records.
             plan.reserved.forEach { (local, gid) -> rows.add(Store.HubRow(gid, letter, local, "", "", 0L)) }
-            nextIds[table(letter)] = plan.maxId
+            nextIds[table(letter)] = HubRestore.counter(plan.maxId)
         }
-        nextIds[table(HubRecords.ENTRY)] = HubRestore.maxOwnId(dev, HubRecords.ENTRY, allGids)
-        nextIds[table(HubRecords.MOMENT)] = HubRestore.maxOwnId(dev, HubRecords.MOMENT, allGids)
-        Store.hubRestorePrepare(ctx, rows, placeholders, nextIds)
+        nextIds[table(HubRecords.ENTRY)] = HubRestore.counter(HubRestore.maxOwnId(dev, HubRecords.ENTRY, allGids))
+        nextIds[table(HubRecords.MOMENT)] = HubRestore.counter(HubRestore.maxOwnId(dev, HubRecords.MOMENT, allGids))
+        Store.hubRestorePrepare(ctx, rows, placeholders, nextIds, HubRestore.dayNotes(p.records, dev))
         ids = Ids(dev, HashMap(Store.hubRows(ctx)), restoring = true)
 
-        // 3. Take everything in, definitions first.
+        // 3. Take everything in, definitions first, this device's own first within each kind.
         val taken = Taken()
+        var ownFailed = 0
         for (r in records) {
             val gid = HubRecords.str(r, "id") ?: continue
             val letter = HubRecords.letterOf(HubRecords.str(r, "k") ?: "") ?: continue
@@ -1031,8 +1050,21 @@ object HubSync {
                 false
             }
             if (ok) taken.applied++ else taken.skipped++
+            if (!ok && own) {
+                ownFailed++
+                try {
+                    asItStands(ctx, ids, letter, gid)
+                } catch (e: Exception) {
+                    // The row stays planned (never sent); the next run tries again.
+                }
+            }
         }
         finishActs(ctx, ids, taken)
+        // This device's own activities are taken as the hub has them: never sent back.
+        taken.acts.filter { HubRestore.deviceOf(it.gid) == dev }.forEach { pa ->
+            val row = Store.hubRows(ctx)[pa.gid] ?: return@forEach
+            if (row.hash.isEmpty()) asItStands(ctx, ids, HubRecords.ACT, pa.gid, row.v)
+        }
 
         // 4. What this install sent under its earlier id: deleted, so the PC drops those copies.
         val stale = Store.hubRows(ctx).values.filter { it.gid.startsWith("${st.from}:") && it.hash != "-" && it.letter != HubRecords.DAY }
@@ -1042,6 +1074,15 @@ object HubSync {
             val push = sent.map { HubRecords.tombstone(it.gid, HubRecords.kindOf(it.letter)) + mapOf("v" to it.v, "dev" to dev) }
             HubClient.post(url, HubJson.write(mapOf("key" to key, "dev" to dev, "push" to push, "since" to p.seq, "limit" to 1L, "epoch" to p.epoch)))
             Store.saveHubRows(ctx, sent)
+        }
+
+        if (!HubRestore.finished(ownFailed)) {
+            // Not done: the restore stays under way and the next sync tries again (the rows taken in stay).
+            HubPrefs.setResult(ctx, System.currentTimeMillis(),
+                "restoring as $dev: took in ${taken.applied}, but $ownFailed of its records couldn't be taken in yet; " +
+                    "it tries again at the next sync (Cancel restore in Settings → Hub if it keeps happening)")
+            WidgetRenderer.refresh(ctx)
+            return
         }
 
         // 5. Done: read on from where this read ended; every day is written out again here.
@@ -1140,11 +1181,60 @@ object HubSync {
             }
         }
         val rec = local() ?: return notTaken()
-        val same = del || (kept.isEmpty() && HubMerge.same(rec, r))
-        remember(id, if (same) HubRecords.hash(rec) else "")
-        if (!same) taken.resend = true
+        // Remembered as the phone has it: a restore never sends one of the device's own records back.
+        remember(id, HubRecords.hash(rec))
         taken.kept.addAll(kept)
         return true
+    }
+
+    /**
+     * One of the adopted device's records that wasn't taken in (or a planned row given up): its row
+     * is remembered as the phone has it now (the hash of what it would send, at version [v], 0 by
+     * default so a later run still takes the record in), so the ordinary sync never sends it over the
+     * hub's record. Nothing here at all: remembered as gone.
+     */
+    private fun asItStands(ctx: Context, ids: Ids, letter: Char, gid: String, v: Long = 0L) {
+        val have = ids.rows[gid]
+        val id = have?.localId?.takeIf { it != 0L } ?: if (letter == HubRecords.ENTRY || letter == HubRecords.MOMENT) ids.local(letter, gid) else null
+        val rec: Map<String, Any?>? = id?.let { i ->
+            when (letter) {
+                HubRecords.ENTRY -> Store.entryById(ctx, i)?.let { entryRec(ids, gid, it) }
+                HubRecords.MOMENT -> Store.hubMomentById(ctx, i)?.let { momentRec(ids, gid, it) }
+                HubRecords.ACT -> Store.allActs(ctx).firstOrNull { it.id == i }?.let { actRec(ids, gid, it, Store.actParents(ctx)) }
+                HubRecords.LINK -> Store.allLinks(ctx).firstOrNull { it.id == i }?.let { HubRecords.link(gid, it) }
+                HubRecords.MOOD -> Store.allMoods(ctx).firstOrNull { it.id == i }?.let { HubRecords.mood(gid, it) }
+                HubRecords.TAG -> Store.allTags(ctx).firstOrNull { it.id == i }?.let { HubRecords.tag(gid, it) }
+                HubRecords.TRACKER -> Store.allTrackers(ctx).firstOrNull { it.id == i }?.let { HubRecords.tracker(gid, it) }
+                else -> null
+            }
+        }
+        val row = if (id != null && rec != null) {
+            val day = when (letter) {
+                HubRecords.ENTRY -> (rec["start"] as? Long)?.let { dayKey(it) } ?: ""
+                HubRecords.MOMENT -> (rec["ts"] as? Long)?.let { dayKey(it) } ?: ""
+                else -> ""
+            }
+            Store.HubRow(gid, letter, id, day, HubRecords.hash(rec), v)
+        } else {
+            Store.HubRow(gid, letter, 0L, "", "-", v)
+        }
+        Store.saveHubRows(ctx, listOf(row))
+        ids.remember(row)
+    }
+
+    /**
+     * Gives up on an unfinished restore (Settings → Hub → Cancel restore): every row it planned and
+     * didn't take in is kept as it stands (never sent over the hub), the restore is no longer carried
+     * on, and syncing is turned off. This phone keeps the id it took on.
+     */
+    fun cancelRestore(ctx: Context) = task(ctx) { app ->
+        if (HubPrefs.restoreState(app) == null) return@task
+        val dev = HubPrefs.device(app)
+        val ids = Ids(dev, HashMap(Store.hubRows(app)), restoring = true)
+        ids.rows.values.filter { it.day == HubRestore.PLANNED }.toList().forEach { asItStands(app, ids, it.letter, it.gid) }
+        HubPrefs.cancelRestore(app)
+        schedulePoll(app)
+        HubPrefs.setResult(app, System.currentTimeMillis(), "restore cancelled; syncing is off")
     }
 
     fun status(ctx: Context): List<String> {

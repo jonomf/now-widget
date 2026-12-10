@@ -53,6 +53,7 @@ class HubSection(private val a: Activity) {
         setPadding(0, a.dp(4), 0, a.dp(8))
     }
     private val findInstalls = Button(a)
+    private val cancelRestore = Button(a)
     private val installs = LinearLayout(a).apply { orientation = LinearLayout.VERTICAL }
     private var looking = false
 
@@ -63,7 +64,8 @@ class HubSection(private val a: Activity) {
                 "at its next sync. The hub is a Google Sheet in your own Google account with a small script (set it up once: " +
                 "the now-widget repo's hub/Code.gs has the steps). When syncing is on, your whole log goes to that sheet: " +
                 "activities, people and places, notes and feelings. Anyone you share the sheet with can read it. " +
-                "This phone syncs a few seconds after each change, when you open the app, and every 15 minutes."
+                "This phone syncs a few seconds after each change, when you open the app, and every 15 minutes. " +
+                "Reinstalled? Restore from the hub before turning on syncing."
         ))
         view.addView(status)
         view.addView(message)
@@ -104,6 +106,9 @@ class HubSection(private val a: Activity) {
         findInstalls.text = "Find this phone's old installs"
         findInstalls.setOnClickListener { find() }
         restoreBox.addView(findInstalls)
+        cancelRestore.text = "Cancel restore"
+        cancelRestore.setOnClickListener { cancel() }
+        restoreBox.addView(cancelRestore)
         restoreBox.addView(restoreMessage)
         restoreBox.addView(installs)
         view.addView(restoreBox)
@@ -154,20 +159,41 @@ class HubSection(private val a: Activity) {
         return parts.joinToString("\n")
     }
 
+    /** Gives up on an unfinished restore, after a confirm. */
+    private fun cancel() {
+        AlertDialog.Builder(a)
+            .setTitle("Cancel the restore?")
+            .setMessage(
+                "The restore stops where it is and syncing is turned off, so it no longer blocks syncing. What it already took in stays, " +
+                    "and this phone keeps the old install's identity. To start over from scratch, clear this app's data " +
+                    "(App info → Storage → Clear storage) and restore again."
+            )
+            .setPositiveButton("Cancel restore") { _, _ ->
+                HubSync.cancelRestore(a)
+                refresh()
+            }
+            .setNegativeButton("Keep going", null)
+            .show()
+    }
+
     /** What will happen, and a warning when that install still looks in use. Two phones never share an id without being told. */
     private fun confirm(d: HubRestore.Device) {
         val active = HubRestore.active(d, System.currentTimeMillis())
         val text = StringBuilder()
         if (active) {
             text.append("⚠ ${d.dev} wrote to the hub ${Fmt.day(d.lastWrite)} at ${Fmt.time(a, d.lastWrite)}: that phone still looks active. ")
-            text.append("Using its identity on two phones makes them overwrite each other. Only go on if that phone is gone, reset, or has this app uninstalled.\n\n")
+            text.append("Using its identity on two phones makes them overwrite each other.\n\n")
         }
+        text.append("Before you go on: uninstall this app on the old phone, or make sure it can't sync any more (turn off Sync with the hub there). ")
+        text.append("Two phones with one identity overwrite each other.\n\n")
         text.append("This phone takes on ${d.dev}'s identity in the hub and reads the whole hub again. Its ${n(d.entries)} entries, ")
         text.append("${n(d.moments)} notes, feelings and readings and ${n(d.definitions)} activities, people, places, moods, feeling words and trackers ")
         text.append("come in as this phone's own, exactly as the hub has them, so nothing is sent back. ")
         text.append("The activities, moods and trackers this phone started with become that install's ones of the same name. ")
         text.append("Anything this phone already sent to the hub under its current id (${HubPrefs.device(a)}) is removed from it.\n\n")
-        text.append("Then your (now) notes, calendar events and notes for the PC are written again, each by its usual rules. Syncing is turned on. ")
+        text.append("Then your (now) notes, calendar events and notes for the PC are written again, each by its usual rules. ")
+        text.append("If you turn the calendar export on here, it writes the log's events (the PC's entries too) into your log calendar again: ")
+        text.append("ones the old phone wrote aren't recognised, so they can show twice. Syncing is turned on. ")
         text.append("It can take a few minutes; if it's interrupted it carries on at the next sync. It can't be undone (to start over, clear the app's data).")
         AlertDialog.Builder(a)
             .setTitle("Restore this phone as ${d.dev}?")
@@ -209,7 +235,7 @@ class HubSection(private val a: Activity) {
                     if (otherHub) Thread { HubSync.forget(a) }.start()
                     url.setText("")
                     key.setText("")
-                    message.text = "Connected. Turn on syncing to send your log."
+                    message.text = "Connected. Reinstalled? Restore from the hub (below) before turning on syncing. Otherwise, turn on syncing to send your log."
                     refresh()
                 }
             }
@@ -233,13 +259,16 @@ class HubSection(private val a: Activity) {
         }
         restoreBox.visibility = if (offered) android.view.View.VISIBLE else android.view.View.GONE
         if (restoring != null) {
-            restoreNote.text = "Restoring this phone as ${restoring.target}. If it was interrupted, it carries on at the next sync (or tap Sync now)."
+            restoreNote.text = "Restoring this phone as ${restoring.target}. If it was interrupted, it carries on at the next sync (or tap Sync now). " +
+                "If it keeps stopping, Cancel restore turns syncing off so it doesn't block it."
             findInstalls.visibility = android.view.View.GONE
+            cancelRestore.visibility = android.view.View.VISIBLE
             installs.removeAllViews()
         } else {
             restoreNote.text = "Reinstalled the app? This phone hasn't logged anything yet, so it can take back an old install's whole log " +
-                "from the hub, as that install. Pick the old install from the list."
+                "from the hub, as that install. Do this before turning on syncing. Pick the old install from the list."
             findInstalls.visibility = android.view.View.VISIBLE
+            cancelRestore.visibility = android.view.View.GONE
         }
         if (!offered) restoreMessage.text = ""
         drawing = false

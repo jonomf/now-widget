@@ -2579,23 +2579,39 @@ object Store {
 
     // --- Restoring a phone from the hub (HubRestore; the steps are in HubSync.restore) ---
 
-    /** How many entries and moments the log has: a restore is only offered while both are 0. */
-    fun logCounts(ctx: Context): Pair<Long, Long> =
-        db(ctx).rawQuery(StoreSql.LOG_COUNTS, null).use { c -> if (c.moveToFirst()) c.getLong(0) to c.getLong(1) else 0L to 0L }
+    /** Whether the log has no entry and no moment: a restore is only offered then. */
+    fun logEmpty(ctx: Context): Boolean =
+        db(ctx).rawQuery(StoreSql.LOG_ANY, null).use { c -> c.moveToFirst() && c.getLong(0) == 0L }
+
+    private fun raiseCounters(d: SQLiteDatabase, nextIds: Map<String, Long>) {
+        nextIds.forEach { (table, at) ->
+            d.execSQL(StoreSql.RESTORE_SEQ_ADD, arrayOf<Any>(table, table))
+            d.execSQL(StoreSql.RESTORE_SEQ_RAISE, arrayOf<Any>(at, table))
+        }
+    }
+
+    /**
+     * The step before a restore adopts the old install's id, in one transaction: only while the log
+     * is still empty, the entry and moment counters go above every id the old install used (so a tap
+     * from now on never gets one of its ids). False: something was logged meanwhile; nothing changed.
+     */
+    fun hubRestoreClaim(ctx: Context, nextIds: Map<String, Long>): Boolean = tx(ctx) { d ->
+        val empty = d.rawQuery(StoreSql.LOG_ANY, null).use { c -> c.moveToFirst() && c.getLong(0) == 0L }
+        if (empty) raiseCounters(d, nextIds)
+        empty
+    }
 
     /**
      * A restore's plan, in one transaction (so an interrupted one is either all there or not at
      * all): the sync [rows] (records mapped onto rows here, deletions remembered, rows sent under a
      * fresh id), the rows made ahead for records that are new here ([placeholders]: letter, id),
-     * and each table's next id moved above [nextIds] (table name → highest id in use).
-     * The (now) notes sent by this install before are forgotten (they were under its old id).
+     * and each table's next id raised to at least [nextIds] (table name → next id).
+     * The (now) notes this install sent before (under its old id) are forgotten, and the old
+     * install's ([notes]) remembered as sent, so a day that renders the same isn't sent again.
      */
-    fun hubRestorePrepare(ctx: Context, rows: Collection<HubRow>, placeholders: Collection<Pair<Char, Long>>, nextIds: Map<String, Long>) {
+    fun hubRestorePrepare(ctx: Context, rows: Collection<HubRow>, placeholders: Collection<Pair<Char, Long>>, nextIds: Map<String, Long>, notes: Collection<HubDayNotes.Sent>) {
         tx(ctx) { d ->
-            nextIds.forEach { (table, max) ->
-                d.execSQL(StoreSql.RESTORE_SEQ_ADD, arrayOf<Any>(table, table))
-                d.execSQL(StoreSql.RESTORE_SEQ_RAISE, arrayOf<Any>(max, table))
-            }
+            raiseCounters(d, nextIds)
             placeholders.forEach { (letter, id) ->
                 val sql = when (letter) {
                     HubRecords.ACT -> StoreSql.RESTORE_ACT_ROW
@@ -2609,6 +2625,7 @@ object Store {
             }
             saveHubRows(ctx, rows)
             d.execSQL("DELETE FROM export_state WHERE target = ?", arrayOf<Any>(HUB_NOTE))
+            saveHubNoteRows(ctx, notes)
         }
     }
 

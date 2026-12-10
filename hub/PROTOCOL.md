@@ -157,15 +157,19 @@ keep their stored epoch.
 A reinstall is a new device (`ph-` with a new suffix), so the old install's records would otherwise
 only ever be another phone's (its activities and links aren't taken in). While a new install has
 logged nothing (no entries, no moments; the activities, moods and trackers it seeds don't count), it
-can take on an old install's device id. Only the phone changes; the PC and the hub need nothing.
+can take on an old install's device id. Only the phone changes; the PC and the hub need nothing. It's
+meant to be done before turning on syncing (the phone says so when it connects).
 
-- **Choosing.** The phone reads the whole log from row 0 (paging while `more`) and lists the `ph-`
+- **Choosing.** The phone reads the whole log from row 0 (500 rows a page while `more`; of `day`
+  rows it keeps only `id`, `dev`, `v`, `del`, `day` and `hash`) and lists the `ph-`
   devices other than itself by the ids of their records (`<device>:` prefix; newest version of each,
   deletions and `day` records not counted), with when each last wrote (its highest `v` among rows
   whose `dev` is it). One that wrote in the last 24 hours gets a warning: two phones with one id
-  overwrite each other. The phone never adopts an id without that confirm.
-- **Adopting.** The id, a "restoring" mark and "sync on" are saved together; the cursor goes back to
-  0. Until the restore is done every sync carries it on instead of syncing, so an interrupted one
+  overwrite each other; the confirm always says to uninstall the old phone's app or stop it syncing.
+  The phone never adopts an id without that confirm.
+- **Adopting.** Right after the read, in one transaction, the log is checked to be still empty and
+  the entry and moment counters are raised (below); then the id, a "restoring" mark and "sync on" are
+  saved together, and the cursor goes back to 0. Until the restore is done every sync carries it on instead of syncing, so an interrupted one
   finishes at the next sync; reading again is harmless (newest version wins, rows already taken are
   skipped by version).
 - **Ids.** The phone's record ids are its row ids, so it keeps them: entries and moments go back in at
@@ -176,15 +180,27 @@ can take on an old install's device id. Only the phone changes; the PC and the h
   when free, else above every id in use. A row the new install has that no record names, whose own
   id the hub already uses for another record, is sent under a fresh id instead, so a stale seed is
   never sent over a hub record. Each table's next id is moved above every id the adopted device used
-  (deletions too), so no new row ever reuses one of its ids. Plan, rows made ahead and next ids are
-  written in one transaction.
+  (deletions too) plus 1,000,000, so no new row ever reuses one of its ids, even if the old install
+  somehow keeps running under the same id. Plan, rows made ahead and next ids are written in one
+  transaction. A planned row (a record mapped onto a row, not taken in yet) is never sent; a row a
+  carried-on restore already gave a record is never handed to another.
 - **Taking in.** Every record, any device's (the adopted id's own too, which a sync otherwise skips),
   newest version of each, definitions first (`act link mood tag tracker`), then entries, then
-  moments; activities' `parents` in the second pass as in any sync. `day` records are skipped. The
-  phone remembers each at the hub's version and hash, so nothing is resent.
+  moments, the adopted id's own first within each kind; activities' `parents` in the second pass as
+  in any sync. `day` records aren't taken in, but the adopted id's newest ones are remembered as sent
+  (id, hash, version), so a day whose note renders the same isn't sent to the PC again. Each record
+  is remembered at the hub's version with the hash of what the phone now has, so nothing is sent
+  back, not even a record the phone tidied. One of the adopted id's own records that can't be taken
+  in is remembered as the phone has it (never sent over the hub's), and the restore isn't finished:
+  the next sync tries again. Settings → Hub → Cancel restore gives up (what's in stays, planned rows
+  are kept as they stand, syncing turns off; clearing the app's data starts over).
 - **Afterwards.** Every record the new install sent under its own earlier id gets a deletion (so the
   PC drops those copies of the seeds); the cursor is where the read ended; every day is marked for the
   (now) notes, the calendar and the notes for the PC, which then write by their usual rules.
+- **Known limits (left as they are).** A PC entry made against one of the new install's own copies
+  (between its first sync and the restore) doesn't come in: those copies are deleted, not mapped.
+  The calendar export of a restored phone doesn't know the old phone's events, so if it's turned on
+  they can be written a second time. Disconnecting doesn't cancel a restore under way.
 
 ## Sync order
 
