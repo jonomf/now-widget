@@ -213,5 +213,35 @@ object StoreSql {
 
     /** The re-read adds a feeling word a moment is missing (moment, tag). */
     const val HUB_FILL_TAG = "INSERT OR IGNORE INTO moment_tag (moment_id, tag_id) VALUES (?, ?)"
+    // Restoring a phone from the hub (HubRestore): rows made ahead at the ids the plan gave, archived
+    // and blank until their record is taken in, and each table's next id moved above every id the
+    // adopted device uses, so a new row here never gets the id of one of its records.
+
+    /** A new activity's row, made ahead at its id (id). */
+    const val RESTORE_ACT_ROW = "INSERT OR IGNORE INTO activity (id, name, emoji, color, pos, show_btn, grp, archived) VALUES (?, '', '', 0, 0, 0, '', 1)"
+
+    /** A new link's row, made ahead at its id (id). */
+    const val RESTORE_LINK_ROW = "INSERT OR IGNORE INTO link (id, title, kind, emoji, pos, pinned, archived) VALUES (?, '', 'other', '', 0, 0, 1)"
+
+    /** A new mood's row, made ahead at its id (id). */
+    const val RESTORE_MOOD_ROW = "INSERT OR IGNORE INTO mood (id, name, level, emoji, pos, archived) VALUES (?, '', 3, '', 0, 1)"
+
+    /** A new feeling word's row, made ahead at its id (id). */
+    const val RESTORE_TAG_ROW = "INSERT OR IGNORE INTO feeling_tag (id, name, emoji, pos, archived) VALUES (?, '', '', 0, 1)"
+
+    /** A new tracker's row, made ahead at its id (id). */
+    const val RESTORE_TRACKER_ROW = "INSERT OR IGNORE INTO tracker (id, name, emoji, kind, options, unit, pos, archived, preset) VALUES (?, '', '', 'toggle', '', '', 0, 1, NULL)"
+
+    /** A table's next-id counter, made if it has none yet (table, table). */
+    const val RESTORE_SEQ_ADD = "INSERT INTO sqlite_sequence (name, seq) SELECT ?, 0 WHERE NOT EXISTS (SELECT 1 FROM sqlite_sequence WHERE name = ?)"
+
+    /** Moves a table's next id above [seq], never back (seq, table). */
+    const val RESTORE_SEQ_RAISE = "UPDATE sqlite_sequence SET seq = MAX(seq, ?) WHERE name = ?"
+
+    /** A tracker taken in by a restore gets its preset (preset, id). */
+    const val RESTORE_TRACKER_PRESET = "UPDATE tracker SET preset = ? WHERE id = ?"
+
+    /** Entries and moments, for "is the log empty". */
+    const val LOG_COUNTS = "SELECT (SELECT COUNT(*) FROM entry), (SELECT COUNT(*) FROM moment)"
     // END STORE_SQL
 }

@@ -14,6 +14,7 @@ import com.jono.nowwidget.core.HubDayNotes
 import com.jono.nowwidget.core.HubJson
 import com.jono.nowwidget.core.HubMerge
 import com.jono.nowwidget.core.HubRecords
+import com.jono.nowwidget.core.HubRestore
 import com.jono.nowwidget.core.IDLE
 import com.jono.nowwidget.core.Json
 import com.jono.nowwidget.core.ObsidianDay
@@ -67,6 +68,25 @@ object HubPrefs {
     private const val DEFS_READ = 2
     fun needsReread(ctx: Context): Boolean = p(ctx).getInt("hub_defs_read", 0) < DEFS_READ
     fun setReread(ctx: Context) = p(ctx).edit().putInt("hub_defs_read", DEFS_READ).apply()
+
+    /**
+     * A restore from the hub under way ([HubRestore.State]): set together with the adopted device id,
+     * so an interrupted one carries on at the next sync; cleared when it's done.
+     */
+    fun restoreState(ctx: Context): HubRestore.State? = HubRestore.State.decode(p(ctx).getString("hub_restore", null))
+
+    /** Takes on the old install's device id, in one write with the restore's state: from now on this phone is [s].target. */
+    fun adopt(ctx: Context, s: HubRestore.State) {
+        p(ctx).edit()
+            .putString("hub_device", s.target)
+            .putString("hub_restore", s.encode())
+            .putString("hub_device_before", s.from)
+            .putBoolean("hub_on", true)
+            .putLong("hub_cursor", 0L)
+            .commit()
+    }
+
+    fun finishRestore(ctx: Context) = p(ctx).edit().remove("hub_restore").commit()
 
     fun lastSync(ctx: Context): Long = p(ctx).getLong("hub_last", 0L)
     fun lastResult(ctx: Context): String = p(ctx).getString("hub_result", "") ?: ""
@@ -248,7 +268,7 @@ object HubSync {
     }
 
     /** Maps between local rows and global ids for one run. */
-    private class Ids(val dev: String, val rows: MutableMap<String, Store.HubRow>) {
+    private class Ids(val dev: String, val rows: MutableMap<String, Store.HubRow>, val restoring: Boolean = false) {
         val reverse = HashMap<String, String>(HubMerge.claims(rows.values.filter { it.localId != 0L }
             .map { HubMerge.Claim(it.gid, "${it.letter}:${it.localId}", it.day == HubMerge.ALIAS) }))
 
@@ -259,6 +279,9 @@ object HubSync {
         fun local(letter: Char, gid: String): Long? {
             if (letter == HubRecords.ACT && gid == HubRecords.IDLE) return IDLE
             rows[gid]?.let { r -> return if (r.localId != 0L && r.letter == letter) r.localId else null }
+            // While restoring, this install's definitions aren't at their own ids (seeds by name, ids
+            // taken here): only the plan's rows say where they are. Entries and moments are.
+            if (restoring && letter != HubRecords.ENTRY && letter != HubRecords.MOMENT) return null
             return HubRecords.ownLocal(dev, letter, gid)
         }
 
@@ -295,6 +318,11 @@ object HubSync {
         if (!configured(ctx)) return
         val url = HubPrefs.url(ctx) ?: return
         val key = HubPrefs.key(ctx) ?: return
+        // A restore under way carries on first; the ordinary sync comes after it's done.
+        HubPrefs.restoreState(ctx)?.let { st ->
+            restoreRun(ctx, url, key, st, null)
+            return
+        }
         val dev = HubPrefs.device(ctx)
         val ids = Ids(dev, HashMap(Store.hubRows(ctx)))
         val out = ArrayList<Out>()
@@ -756,7 +784,7 @@ object HubSync {
         return true
     }
 
-    private fun applyEntry(ctx: Context, ids: Ids, gid: String, v: Long, r: Map<String, Any?>): Boolean {
+    private fun applyEntry(ctx: Context, ids: Ids, gid: String, v: Long, r: Map<String, Any?>, atId: Boolean = false): Boolean {
         val local = ids.local(HubRecords.ENTRY, gid)
         if (HubRecords.bool(r, "del")) {
             if (local != null) Store.hubDeleteEntry(ctx, local)
@@ -770,7 +798,7 @@ object HubSync {
         val links = HubRecords.ids(r, "links").mapNotNull { ids.local(HubRecords.LINK, it) }.toSet()
         val context = HubRecords.str(r, "ctx")?.let { ids.local(HubRecords.LINK, it) }
         val extras = HubRecords.ids(r, "extras").mapNotNull { ids.local(HubRecords.ACT, it) }.toSet()
-        val id = Store.hubPutEntry(ctx, local, act, start, links, context, HubRecords.str(r, "title"), extras)
+        val id = Store.hubPutEntry(ctx, local, act, start, links, context, HubRecords.str(r, "title"), extras, atId = atId && local != null)
         // Remember it as this phone would send it back, so taking it in isn't sent again as a change.
         ids.remember(Store.HubRow(gid, HubRecords.ENTRY, id, dayKey(start), "", v))
         val e = Store.entryById(ctx, id) ?: return false
@@ -794,7 +822,7 @@ object HubSync {
         return true
     }
 
-    private fun applyMoment(ctx: Context, ids: Ids, gid: String, v: Long, r: Map<String, Any?>): Boolean {
+    private fun applyMoment(ctx: Context, ids: Ids, gid: String, v: Long, r: Map<String, Any?>, atId: Boolean = false): Boolean {
         val local = ids.local(HubRecords.MOMENT, gid)
         if (HubRecords.bool(r, "del")) {
             if (local != null) Store.hubDeleteMoment(ctx, local)
@@ -820,13 +848,302 @@ object HubSync {
             ctx, local, ts, HubRecords.str(r, "kind") ?: "note", HubRecords.str(r, "title") ?: "", HubRecords.str(r, "text") ?: "",
             mood, entry, tags, refs, HubRecords.str(r, "src"),
             trackerId = tracker, value = if (tracker != null) HubRecords.str(r, "value") ?: "" else "",
-            amount = if (tracker != null) HubRecords.double(r, "amount") else null,
+            amount = if (tracker != null) HubRecords.double(r, "amount") else null, atId = atId && local != null,
         )
         ids.remember(Store.HubRow(gid, HubRecords.MOMENT, id, dayKey(ts), "", v))
         val h = Store.hubMomentById(ctx, id) ?: return false
         val row = Store.HubRow(gid, HubRecords.MOMENT, id, dayKey(h.m.ts), HubRecords.hash(momentRec(ids, gid, h)), v)
         Store.saveHubRows(ctx, listOf(row))
         ids.remember(row)
+        return true
+    }
+
+    // --- Restoring a reinstalled phone from the hub (hub/PROTOCOL.md "Restoring a phone"; core/HubRestore.kt) ---
+
+    /** The whole hub log as read once: every row, the cursor after it and the hub's epoch. */
+    private class Pulled(val records: List<Map<String, Any?>>, val seq: Long, val epoch: Long)
+
+    /**
+     * Reads the hub's whole log from row 0 into memory, a page at a time while `more`. Pushes
+     * nothing. A compaction part way (another epoch) starts it again from the hub's new start.
+     */
+    private fun pullAll(url: String, key: String, dev: String, epoch0: Long): Pulled {
+        val out = ArrayList<Map<String, Any?>>()
+        var since = 0L
+        var epoch = epoch0
+        var requests = 0
+        var more: Boolean
+        do {
+            val res = HubClient.post(url, HubJson.write(mapOf("key" to key, "dev" to dev, "push" to emptyList<Any>(), "since" to since, "limit" to 1000L, "epoch" to epoch)))
+            HubRecords.long(res, "epoch")?.let { e ->
+                // The hub answered from its start: what was read before is another log's.
+                if (e != epoch && requests > 0) out.clear()
+                epoch = e
+            }
+            (res["changes"] as? List<*>)?.forEach { c -> @Suppress("UNCHECKED_CAST") (c as? Map<String, Any?>)?.let { out.add(it) } }
+            since = HubRecords.long(res, "seq") ?: since
+            more = res["more"] == true
+            if (++requests > 5_000) throw HubException("The hub's log is too long to read in one go")
+        } while (more)
+        return Pulled(out, since, epoch)
+    }
+
+    /**
+     * Whether to offer "Restore from the hub" here: the hub is set up and this install has logged
+     * nothing yet (no entries, no moments; its seeded activities, moods and trackers don't count),
+     * or a restore is under way.
+     */
+    fun restoreOffered(ctx: Context): Boolean {
+        val (e, m) = Store.logCounts(ctx)
+        return HubRestore.offered(HubPrefs.url(ctx) != null && HubPrefs.key(ctx) != null, e, m, HubPrefs.restoreState(ctx) != null)
+    }
+
+    /** The phone installs in the hub other than this one (one read of the whole log). Network: call off the main thread. */
+    fun findInstalls(ctx: Context): List<HubRestore.Device> {
+        val url = HubPrefs.url(ctx) ?: throw HubException("Connect to the hub first")
+        val key = HubPrefs.key(ctx) ?: throw HubException("Connect to the hub first")
+        val self = HubPrefs.device(ctx)
+        return HubRestore.devices(pullAll(url, key, self, HubPrefs.epoch(ctx)).records, self)
+    }
+
+    /** Starts restoring this install as [target] (a `ph-` device in the hub), in the background. */
+    fun restore(ctx: Context, target: String) = task(ctx) { app -> startRestore(app, target) }
+
+    private fun startRestore(ctx: Context, target: String) {
+        val url = HubPrefs.url(ctx) ?: throw HubException("Connect to the hub first")
+        val key = HubPrefs.key(ctx) ?: throw HubException("Connect to the hub first")
+        HubPrefs.restoreState(ctx)?.let { st ->
+            restoreRun(ctx, url, key, st, null)
+            return
+        }
+        val self = HubPrefs.device(ctx)
+        if (!HubRestore.isPhone(target) || target == self) throw HubException("That isn't another phone install")
+        val (e, m) = Store.logCounts(ctx)
+        if (e + m > 0L) throw HubException("Restoring is only for a phone that hasn't logged anything yet")
+        val pulled = pullAll(url, key, self, HubPrefs.epoch(ctx))
+        if (HubRestore.devices(pulled.records, self).none { it.dev == target }) throw HubException("$target isn't in the hub")
+        // From here on this phone is [target]; an interruption carries on at the next sync.
+        val st = HubRestore.State(target, self)
+        HubPrefs.adopt(ctx, st)
+        restoreRun(ctx, url, key, st, pulled)
+        schedulePoll(ctx)
+    }
+
+    private fun table(letter: Char) = when (letter) {
+        HubRecords.ACT -> "activity"
+        HubRecords.LINK -> "link"
+        HubRecords.MOOD -> "mood"
+        HubRecords.TAG -> "feeling_tag"
+        HubRecords.TRACKER -> "tracker"
+        HubRecords.ENTRY -> "entry"
+        else -> "moment"
+    }
+
+    private val DEF_LETTERS = listOf(HubRecords.ACT, HubRecords.LINK, HubRecords.MOOD, HubRecords.TAG, HubRecords.TRACKER)
+
+    /**
+     * The restore itself, as device [st].target. Safe to run again after an interruption: the hub is
+     * read again, records already taken in are skipped by version, and the plan keeps the rows it gave.
+     * 1. Read the whole hub. 2. Plan the definitions ([HubRestore.planDefs]) and write the plan in one
+     * transaction (sync rows, rows made ahead, next ids above every id the device used; this
+     * install's records under its earlier id are unmapped, their deletions still to send). 3. Take
+     * in every record (any device's, this id's too) in [HubRestore.order], newest version of each,
+     * definitions first; activities' parents last ([finishActs]). Rows are remembered at the hub's
+     * versions and hashes, so nothing is sent back. 4. Send deletions for the records this install
+     * sent under its earlier id. 5. Cursor at the end of what was read, every day marked for the
+     * exports, done.
+     */
+    private fun restoreRun(ctx: Context, url: String, key: String, st: HubRestore.State, pulled: Pulled?) {
+        val dev = st.target
+        val p = pulled ?: pullAll(url, key, dev, HubPrefs.epoch(ctx))
+        val records = HubRestore.order(p.records)
+        val allGids = records.mapNotNull { HubRecords.str(it, "id") }
+
+        // 2. The plan.
+        var ids = Ids(dev, HashMap(Store.hubRows(ctx)), restoring = true)
+        val targets = HashMap<String, HubRestore.Target>()
+        val rows = ArrayList<Store.HubRow>()
+        val placeholders = ArrayList<Pair<Char, Long>>()
+        val nextIds = HashMap<String, Long>()
+        // The earlier id's rows name nothing any more; their hash stays until their deletion is sent.
+        ids.rows.values.filter { it.gid.startsWith("${st.from}:") && it.localId != 0L }
+            .forEach { rows.add(Store.HubRow(it.gid, it.letter, 0L, "", it.hash, it.v)) }
+        for (letter in DEF_LETTERS) {
+            val kind = HubRecords.kindOf(letter)
+            val remotes = records.filter { HubRecords.str(it, "k") == kind && HubRestore.deviceOf(HubRecords.str(it, "id") ?: "") == dev }.map { r ->
+                HubRestore.Remote(
+                    HubRecords.str(r, "id")!!, HubRecords.str(r, if (letter == HubRecords.LINK) "title" else "name") ?: "",
+                    HubRecords.str(r, "kind") ?: "", HubRecords.bool(r, "del"),
+                )
+            }
+            val locals = when (letter) {
+                HubRecords.ACT -> Store.allActs(ctx).map { HubRestore.Local(it.id, it.name) }
+                HubRecords.LINK -> Store.allLinks(ctx).map { HubRestore.Local(it.id, it.title, it.kind) }
+                HubRecords.MOOD -> Store.allMoods(ctx).map { HubRestore.Local(it.id, it.name) }
+                HubRecords.TAG -> Store.allTags(ctx).map { HubRestore.Local(it.id, it.name) }
+                else -> Store.allTrackers(ctx).map { HubRestore.Local(it.id, it.name) }
+            }.filter { !(letter == HubRecords.ACT && it.id == IDLE) }
+            val mine = ids.rows.values.filter { it.letter == letter && it.day != HubMerge.ALIAS }
+            val mapped = mine.filter { it.gid.startsWith("$dev:") }.associate { it.gid to it.localId }
+            val claimed = mine.filter { it.localId != 0L && !it.gid.startsWith("$dev:") && !it.gid.startsWith("${st.from}:") }.map { it.localId }.toSet()
+            val plan = HubRestore.planDefs(dev, letter, locals, remotes, mapped, claimed)
+            for ((gid, t) in plan.targets) {
+                targets[gid] = t
+                val have = ids.rows[gid]
+                val at = when (t) {
+                    is HubRestore.Target.Existing -> t.id
+                    is HubRestore.Target.New -> t.id.also { placeholders.add(letter to it) }
+                    else -> continue
+                }
+                // Version 0: the record's own version is newer, so it's taken in below.
+                if (have == null || have.localId != at) rows.add(Store.HubRow(gid, letter, at, "", "", 0L))
+            }
+            // Sent under a fresh id later (hash "" until then), never over one of the hub's records.
+            plan.reserved.forEach { (local, gid) -> rows.add(Store.HubRow(gid, letter, local, "", "", 0L)) }
+            nextIds[table(letter)] = plan.maxId
+        }
+        nextIds[table(HubRecords.ENTRY)] = HubRestore.maxOwnId(dev, HubRecords.ENTRY, allGids)
+        nextIds[table(HubRecords.MOMENT)] = HubRestore.maxOwnId(dev, HubRecords.MOMENT, allGids)
+        Store.hubRestorePrepare(ctx, rows, placeholders, nextIds)
+        ids = Ids(dev, HashMap(Store.hubRows(ctx)), restoring = true)
+
+        // 3. Take everything in, definitions first.
+        val taken = Taken()
+        for (r in records) {
+            val gid = HubRecords.str(r, "id") ?: continue
+            val letter = HubRecords.letterOf(HubRecords.str(r, "k") ?: "") ?: continue
+            if (letter == HubRecords.DAY) continue
+            if (letter == HubRecords.ACT && gid == HubRecords.IDLE) continue
+            // The earlier id's own records: they get deletions below.
+            if (gid.startsWith("${st.from}:")) continue
+            val v = HubRecords.long(r, "v") ?: 0L
+            val have = ids.rows[gid]
+            if (have != null && v <= have.v) continue
+            val own = HubRestore.deviceOf(gid) == dev
+            val ok = try {
+                when (letter) {
+                    HubRecords.ENTRY -> applyEntry(ctx, ids, gid, v, r, atId = own)
+                    HubRecords.MOMENT -> applyMoment(ctx, ids, gid, v, r, atId = own)
+                    else -> if (own) restoreDef(ctx, ids, letter, gid, v, r, targets[gid], taken) else applyDefinition(ctx, ids, letter, gid, v, r, taken)
+                }
+            } catch (e: Exception) {
+                HubPrefs.setError(ctx, "Couldn't take in ${HubRecords.str(r, "k")}: ${e.message ?: e.javaClass.simpleName}")
+                false
+            }
+            if (ok) taken.applied++ else taken.skipped++
+        }
+        finishActs(ctx, ids, taken)
+
+        // 4. What this install sent under its earlier id: deleted, so the PC drops those copies.
+        val stale = Store.hubRows(ctx).values.filter { it.gid.startsWith("${st.from}:") && it.hash != "-" && it.letter != HubRecords.DAY }
+        if (stale.isNotEmpty()) {
+            val now = System.currentTimeMillis()
+            val sent = stale.map { Store.HubRow(it.gid, it.letter, 0L, it.day, "-", HubDayNotes.version(now, it.v)) }
+            val push = sent.map { HubRecords.tombstone(it.gid, HubRecords.kindOf(it.letter)) + mapOf("v" to it.v, "dev" to dev) }
+            HubClient.post(url, HubJson.write(mapOf("key" to key, "dev" to dev, "push" to push, "since" to p.seq, "limit" to 1L, "epoch" to p.epoch)))
+            Store.saveHubRows(ctx, sent)
+        }
+
+        // 5. Done: read on from where this read ended; every day is written out again here.
+        HubPrefs.setCursor(ctx, p.seq, p.epoch)
+        HubPrefs.setReread(ctx)
+        Store.restoredDaysDirty(ctx)
+        HubPrefs.finishRestore(ctx)
+        val parts = ArrayList<String>()
+        parts.add("restored this phone as $dev: took in ${taken.applied} record" + (if (taken.applied == 1) "" else "s"))
+        if (taken.skipped > 0) parts.add("${taken.skipped} not taken in (another install's, or they point at something that isn't here)")
+        if (stale.isNotEmpty()) parts.add("removed the ${stale.size} this install sent as ${st.from}")
+        if (taken.kept.isNotEmpty()) parts.add(taken.kept.distinct().take(3).joinToString("; "))
+        HubPrefs.setResult(ctx, System.currentTimeMillis(), parts.joinToString(", "))
+        WidgetRenderer.refresh(ctx)
+        again = DEBOUNCE_MS
+    }
+
+    /**
+     * One of the adopted device's definitions, onto the row the plan gave it ([HubRestore.Target]):
+     * the record is this phone's own history, so it's taken as it is (through [HubMerge], which only
+     * tidies: a vault note's link keeps its title). A new one fills in its row made ahead.
+     */
+    private fun restoreDef(ctx: Context, ids: Ids, letter: Char, gid: String, v: Long, r: Map<String, Any?>, t: HubRestore.Target?, taken: Taken): Boolean {
+        val del = HubRecords.bool(r, "del")
+        fun remember(id: Long, hash: String) {
+            val row = Store.HubRow(gid, letter, id, "", hash, v)
+            Store.saveHubRows(ctx, listOf(row))
+            ids.remember(row)
+        }
+        val (id, fresh) = when (t) {
+            is HubRestore.Target.Existing -> t.id to false
+            is HubRestore.Target.New -> t.id to true
+            else -> {
+                remember(0L, "-")
+                return del
+            }
+        }
+        // What the phone has at [id] now, as it would send it (null: the row is gone).
+        fun local(): Map<String, Any?>? = when (letter) {
+            HubRecords.ACT -> Store.allActs(ctx).firstOrNull { it.id == id }?.let { actRec(ids, gid, it, Store.actParents(ctx)) }
+            HubRecords.LINK -> Store.allLinks(ctx).firstOrNull { it.id == id }?.let { HubRecords.link(gid, it) }
+            HubRecords.MOOD -> Store.allMoods(ctx).firstOrNull { it.id == id }?.let { HubRecords.mood(gid, it) }
+            HubRecords.TAG -> Store.allTags(ctx).firstOrNull { it.id == id }?.let { HubRecords.tag(gid, it) }
+            else -> Store.allTrackers(ctx).firstOrNull { it.id == id }?.let { HubRecords.tracker(gid, it) }
+        }
+        // Not taken in: the row stays mapped at its current content, so it's never sent over the record.
+        fun notTaken(): Boolean {
+            remember(id, local()?.let { HubRecords.hash(it) } ?: "-")
+            return false
+        }
+        val kept: List<String>
+        when (letter) {
+            HubRecords.ACT -> {
+                val acts = Store.allActs(ctx)
+                val have = acts.firstOrNull { it.id == id } ?: return notTaken()
+                val m = HubMerge.act(if (fresh || have.name.isBlank()) null else have, r, PALETTE[acts.size % PALETTE.size]) ?: return notTaken()
+                Store.hubPutAct(ctx, id, m.row.copy(id = id))
+                if (!del) {
+                    val act = Store.allActs(ctx).firstOrNull { it.id == id } ?: return false
+                    val phone = actRec(ids, gid, act, Store.actParents(ctx))
+                    saveActRow(ctx, ids, HubActParents.provisional(gid, id, false, HubRecords.hash(phone), ids.rows[gid]?.v ?: 0L))
+                    taken.acts.add(HubActParents.Pending(gid, id, v, false, r, m.kept))
+                    return true
+                }
+                kept = m.kept
+            }
+            HubRecords.LINK -> {
+                val have = Store.allLinks(ctx).firstOrNull { it.id == id } ?: return notTaken()
+                val m = HubMerge.link(if (fresh || have.title.isBlank()) null else have, !fresh && have.title.isNotBlank() && (have.inVault || have.fromVault), r) ?: return notTaken()
+                Store.hubPutLink(ctx, id, m.row)
+                kept = m.kept
+            }
+            HubRecords.MOOD -> {
+                val have = Store.allMoods(ctx).firstOrNull { it.id == id } ?: return notTaken()
+                val m = HubMerge.mood(if (fresh || have.name.isBlank()) null else have, r) ?: return notTaken()
+                Store.hubPutMood(ctx, id, m.row)
+                kept = m.kept
+            }
+            HubRecords.TAG -> {
+                val have = Store.allTags(ctx).firstOrNull { it.id == id } ?: return notTaken()
+                val m = HubMerge.tag(if (fresh || have.name.isBlank()) null else have, r) ?: return notTaken()
+                Store.hubPutTag(ctx, id, m.row)
+                kept = m.kept
+            }
+            else -> {
+                val trackers = Store.allTrackers(ctx)
+                val have = trackers.firstOrNull { it.id == id } ?: return notTaken()
+                val presets = trackers.filter { it.id != id }.mapNotNull { it.preset }.toSet()
+                // A row made ahead (blank) is filled in as a new one, also when a restore carries on.
+                val blank = fresh || have.name.isBlank()
+                val m = HubMerge.tracker(if (blank) null else have, Store.readingCount(ctx, id), presets, r) ?: return notTaken()
+                Store.hubPutTracker(ctx, id, m.row)
+                val preset = m.row.preset
+                if (blank && preset != null) Store.hubRestoreTrackerPreset(ctx, id, preset)
+                kept = m.kept
+            }
+        }
+        val rec = local() ?: return notTaken()
+        val same = del || (kept.isEmpty() && HubMerge.same(rec, r))
+        remember(id, if (same) HubRecords.hash(rec) else "")
+        if (!same) taken.resend = true
+        taken.kept.addAll(kept)
         return true
     }
 
@@ -843,6 +1160,7 @@ object HubSync {
         if (HubPrefs.on(ctx) && waiting > 0) out.add("Days waiting to sync: $waiting")
         val err = HubPrefs.error(ctx)
         if (err.isNotBlank()) out.add("Last problem: $err")
+        HubPrefs.restoreState(ctx)?.let { out.add("Restoring this phone as ${it.target} from the hub: not finished yet; it carries on at the next sync.") }
         if (busy) out.add("Syncing…")
         return out
     }

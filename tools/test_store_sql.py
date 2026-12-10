@@ -711,6 +711,40 @@ def test_hub_moods_and_words():
         db.execute(SQL['HUB_FILL_TAG'], (bare, tag))
     check(db.execute('SELECT tag_id FROM moment_tag WHERE moment_id = ? ORDER BY tag_id', (bare,)).fetchall() == [(t,), (calm,)], 'fill adds missing words once')
 
+def test_hub_restore_rows():
+    db = fresh_v2()
+    check(one(db, SQL['LOG_COUNTS']) == 0, 'a fresh install has no entries')
+    # Rows made ahead at the plan's ids, archived and blank; a second run changes nothing.
+    for name, table in (('RESTORE_ACT_ROW', 'activity'), ('RESTORE_LINK_ROW', 'link'), ('RESTORE_MOOD_ROW', 'mood'),
+                        ('RESTORE_TAG_ROW', 'feeling_tag'), ('RESTORE_TRACKER_ROW', 'tracker')):
+        for _ in range(2):
+            db.execute(SQL[name], (40,))
+        check(one(db, 'SELECT archived FROM %s WHERE id = 40' % table) == 1, '%s placeholder at its id, archived' % table)
+        check(one(db, 'SELECT COUNT(*) FROM %s WHERE id = 40' % table) == 1, '%s placeholder made once' % table)
+    # A seed already at the id is never replaced.
+    db.execute("INSERT INTO activity (id, name, emoji, color, pos) VALUES (1, 'Sleep', '', 0, 0)")
+    sleep = 'Sleep'
+    db.execute(SQL['RESTORE_ACT_ROW'], (1,))
+    check(one(db, "SELECT name FROM activity WHERE id = 1") == sleep, 'a placeholder never replaces a row')
+    # Next ids above every id the adopted device uses, made where a table never had one, never moved back.
+    for table in ('entry', 'moment', 'feeling_tag', 'activity'):
+        db.execute(SQL['RESTORE_SEQ_ADD'], (table, table))
+        db.execute(SQL['RESTORE_SEQ_RAISE'], (900, table))
+        db.execute(SQL['RESTORE_SEQ_ADD'], (table, table))
+        db.execute(SQL['RESTORE_SEQ_RAISE'], (5, table))
+    e = db.execute("INSERT INTO entry (activity_id, start_ms) VALUES (1, 5)").lastrowid
+    check(e == 901, 'a new entry starts above the restored ids: %r' % e)
+    check(db.execute("INSERT INTO feeling_tag (name) VALUES ('x')").lastrowid == 901, 'a new word too')
+    check(db.execute("INSERT INTO activity (name, emoji, color, pos) VALUES ('x', '', 0, 0)").lastrowid == 901, 'a new activity too')
+    # Entries and moments go in at their own ids.
+    db.execute("INSERT INTO entry (id, activity_id, start_ms) VALUES (812, 1, 7)")
+    check(one(db, 'SELECT start_ms FROM entry WHERE id = 812') == 7, 'an entry at its own id')
+    check(db.execute(SQL['LOG_COUNTS']).fetchone() == (2, 0), 'log counts')
+    t = one(db, "SELECT id FROM tracker WHERE preset = 'water'")
+    db.execute(SQL['RESTORE_TRACKER_PRESET'], ('water', 40))
+    check(one(db, 'SELECT preset FROM tracker WHERE id = 40') == 'water' and t is not None, 'preset set')
+
+
 def main():
     test_delete_detaches()
     test_sticky_context()
@@ -732,10 +766,11 @@ def main():
     test_readings()
     test_hub_note_hand_back()
     test_hub_moods_and_words()
+    test_hub_restore_rows()
     print(f'{len(failures)} failures' if failures else
           f'PASS: {len(SQL)} statements from StoreSql.kt; delete detaches moments; sticky context; check-in flow defaults and uses; free-written titles; mention index; link merge; extra activities; activity categories; '
           'import dedupe (re-import, same-minute notes, native feelings); rollback on failure; '
-          'export dirty days, change counters and hashes; change reach; calendar and Toggl records by day; areas; vault cache; alias binding and rename; v2 links stay chips; tracker readings (range, running entry, idle, edits, hub keeps readings); hub moods and feeling words (level order, edits, fill-in)')
+          'export dirty days, change counters and hashes; change reach; calendar and Toggl records by day; areas; vault cache; alias binding and rename; v2 links stay chips; tracker readings (range, running entry, idle, edits, hub keeps readings); hub moods and feeling words (level order, edits, fill-in); hub restore rows and next ids')
     sys.exit(1 if failures else 0)
 
 

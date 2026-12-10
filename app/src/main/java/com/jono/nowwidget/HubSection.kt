@@ -1,12 +1,14 @@
 package com.jono.nowwidget
 
 import android.app.Activity
+import android.app.AlertDialog
 import android.text.InputType
 import android.widget.Button
 import android.widget.EditText
 import android.widget.LinearLayout
 import android.widget.Switch
 import android.widget.TextView
+import com.jono.nowwidget.core.HubRestore
 
 /**
  * The "Hub" part of the settings screen: connecting to the Now hub (a Google Sheet with a small
@@ -39,6 +41,20 @@ class HubSection(private val a: Activity) {
     private val syncNow = Button(a)
     private val disconnect = Button(a)
     private var drawing = false
+
+    // Restore from the hub: only while this install has logged nothing yet (HubSync.restoreOffered).
+    private val restoreBox = LinearLayout(a).apply { orientation = LinearLayout.VERTICAL }
+    private val restoreNote = TextView(a).apply {
+        textSize = 14f
+        setPadding(0, a.dp(4), 0, a.dp(4))
+    }
+    private val restoreMessage = TextView(a).apply {
+        textSize = 14f
+        setPadding(0, a.dp(4), 0, a.dp(8))
+    }
+    private val findInstalls = Button(a)
+    private val installs = LinearLayout(a).apply { orientation = LinearLayout.VERTICAL }
+    private var looking = false
 
     init {
         view.addView(a.heading("Hub (sync with your PC)"))
@@ -82,7 +98,88 @@ class HubSection(private val a: Activity) {
             HubSync.schedulePoll(a)
         }
         view.addView(disconnect)
+
+        restoreBox.addView(a.heading("Restore from the hub"))
+        restoreBox.addView(restoreNote)
+        findInstalls.text = "Find this phone's old installs"
+        findInstalls.setOnClickListener { find() }
+        restoreBox.addView(findInstalls)
+        restoreBox.addView(restoreMessage)
+        restoreBox.addView(installs)
+        view.addView(restoreBox)
         refresh()
+    }
+
+    /** Reads the hub once and lists the phone installs in it (not this one), newest first. */
+    private fun find() {
+        if (looking) return
+        looking = true
+        findInstalls.isEnabled = false
+        installs.removeAllViews()
+        restoreMessage.text = "Reading the hub…"
+        Thread {
+            val res = try {
+                Result.success(HubSync.findInstalls(a))
+            } catch (e: Exception) {
+                Result.failure(e)
+            }
+            a.runOnUiThread {
+                looking = false
+                findInstalls.isEnabled = true
+                res.onFailure { restoreMessage.text = it.message ?: it.javaClass.simpleName }
+                res.onSuccess { list ->
+                    restoreMessage.text = if (list.isEmpty()) "No other phone install has anything in the hub." else "Pick the install to restore:"
+                    list.forEach { d ->
+                        installs.addView(Button(a).apply {
+                            isAllCaps = false
+                            text = describe(d)
+                            setOnClickListener { confirm(d) }
+                        })
+                    }
+                }
+            }
+        }.start()
+    }
+
+    private fun n(v: Int) = String.format("%,d", v)
+
+    private fun describe(d: HubRestore.Device): String {
+        val parts = ArrayList<String>()
+        parts.add(d.dev)
+        val span = if (d.firstEntry != null && d.lastEntry != null) " (${Fmt.date(d.firstEntry)} to ${Fmt.date(d.lastEntry)})" else ""
+        parts.add("${n(d.entries)} entries$span")
+        parts.add("${n(d.moments)} notes, feelings and readings")
+        parts.add("${n(d.definitions)} activities, people, moods and trackers")
+        if (d.lastWrite > 0L) parts.add("last wrote to the hub ${Fmt.day(d.lastWrite)} ${Fmt.time(a, d.lastWrite)}")
+        return parts.joinToString("\n")
+    }
+
+    /** What will happen, and a warning when that install still looks in use. Two phones never share an id without being told. */
+    private fun confirm(d: HubRestore.Device) {
+        val active = HubRestore.active(d, System.currentTimeMillis())
+        val text = StringBuilder()
+        if (active) {
+            text.append("⚠ ${d.dev} wrote to the hub ${Fmt.day(d.lastWrite)} at ${Fmt.time(a, d.lastWrite)}: that phone still looks active. ")
+            text.append("Using its identity on two phones makes them overwrite each other. Only go on if that phone is gone, reset, or has this app uninstalled.\n\n")
+        }
+        text.append("This phone takes on ${d.dev}'s identity in the hub and reads the whole hub again. Its ${n(d.entries)} entries, ")
+        text.append("${n(d.moments)} notes, feelings and readings and ${n(d.definitions)} activities, people, places, moods, feeling words and trackers ")
+        text.append("come in as this phone's own, exactly as the hub has them, so nothing is sent back. ")
+        text.append("The activities, moods and trackers this phone started with become that install's ones of the same name. ")
+        text.append("Anything this phone already sent to the hub under its current id (${HubPrefs.device(a)}) is removed from it.\n\n")
+        text.append("Then your (now) notes, calendar events and notes for the PC are written again, each by its usual rules. Syncing is turned on. ")
+        text.append("It can take a few minutes; if it's interrupted it carries on at the next sync. It can't be undone (to start over, clear the app's data).")
+        AlertDialog.Builder(a)
+            .setTitle("Restore this phone as ${d.dev}?")
+            .setMessage(text.toString())
+            .setPositiveButton(if (active) "Restore anyway" else "Restore") { _, _ ->
+                installs.removeAllViews()
+                restoreMessage.text = "Restoring…"
+                HubSync.restore(a, d.dev)
+                refresh()
+            }
+            .setNegativeButton("Cancel", null)
+            .show()
     }
 
     private fun connect() {
@@ -128,6 +225,23 @@ class HubSection(private val a: Activity) {
         on.isChecked = HubPrefs.on(a)
         syncNow.isEnabled = connected && HubPrefs.on(a) && !HubSync.busy
         disconnect.isEnabled = connected
+        val restoring = HubPrefs.restoreState(a)
+        val offered = try {
+            HubSync.restoreOffered(a)
+        } catch (e: Exception) {
+            false
+        }
+        restoreBox.visibility = if (offered) android.view.View.VISIBLE else android.view.View.GONE
+        if (restoring != null) {
+            restoreNote.text = "Restoring this phone as ${restoring.target}. If it was interrupted, it carries on at the next sync (or tap Sync now)."
+            findInstalls.visibility = android.view.View.GONE
+            installs.removeAllViews()
+        } else {
+            restoreNote.text = "Reinstalled the app? This phone hasn't logged anything yet, so it can take back an old install's whole log " +
+                "from the hub, as that install. Pick the old install from the list."
+            findInstalls.visibility = android.view.View.VISIBLE
+        }
+        if (!offered) restoreMessage.text = ""
         drawing = false
     }
 }

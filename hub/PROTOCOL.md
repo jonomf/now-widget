@@ -17,7 +17,7 @@ Everything in the log is a **record**, a JSON object. Each has:
 | `dev` | the device that made this version |
 | `del` | `true` for a deletion (then only `k id v dev del` are set) |
 
-`<device>` is `ph-xxxxxx` (the phone app, a random suffix per install) or `pc-xxxxxx` (the Windows
+`<device>` is `ph-xxxxxx` (the phone app, a random suffix per install, or an old install's taken on by a restore: see "Restoring a phone") or `pc-xxxxxx` (the Windows
 widget). The phone uses its database ids (`ph-3f9a1c:e:812`), so it needs no id table for its own
 records; a record from another device gets a local row, mapped by its global id.
 
@@ -151,6 +151,40 @@ refuses them (`"this hub was compacted: update this app …"`) and takes none of
 the old cursor they would otherwise skip whatever was pushed after the compaction. They keep their
 changes and send them once updated. A hub deployed before epochs sends none either; devices then
 keep their stored epoch.
+
+## Restoring a phone
+
+A reinstall is a new device (`ph-` with a new suffix), so the old install's records would otherwise
+only ever be another phone's (its activities and links aren't taken in). While a new install has
+logged nothing (no entries, no moments; the activities, moods and trackers it seeds don't count), it
+can take on an old install's device id. Only the phone changes; the PC and the hub need nothing.
+
+- **Choosing.** The phone reads the whole log from row 0 (paging while `more`) and lists the `ph-`
+  devices other than itself by the ids of their records (`<device>:` prefix; newest version of each,
+  deletions and `day` records not counted), with when each last wrote (its highest `v` among rows
+  whose `dev` is it). One that wrote in the last 24 hours gets a warning: two phones with one id
+  overwrite each other. The phone never adopts an id without that confirm.
+- **Adopting.** The id, a "restoring" mark and "sync on" are saved together; the cursor goes back to
+  0. Until the restore is done every sync carries it on instead of syncing, so an interrupted one
+  finishes at the next sync; reading again is harmless (newest version wins, rows already taken are
+  skipped by version).
+- **Ids.** The phone's record ids are its row ids, so it keeps them: entries and moments go back in at
+  their own row ids (free: the log is empty). A definition lands on a row the new install already has
+  by the same name (any case; a link also by kind), its own id first; then (activities, moods,
+  trackers only: they're seeded alike on every install) on the seeded row with its own id (a seed
+  the old install renamed or deleted; deleted means archived here); else on a new row at its own id
+  when free, else above every id in use. A row the new install has that no record names, whose own
+  id the hub already uses for another record, is sent under a fresh id instead, so a stale seed is
+  never sent over a hub record. Each table's next id is moved above every id the adopted device used
+  (deletions too), so no new row ever reuses one of its ids. Plan, rows made ahead and next ids are
+  written in one transaction.
+- **Taking in.** Every record, any device's (the adopted id's own too, which a sync otherwise skips),
+  newest version of each, definitions first (`act link mood tag tracker`), then entries, then
+  moments; activities' `parents` in the second pass as in any sync. `day` records are skipped. The
+  phone remembers each at the hub's version and hash, so nothing is resent.
+- **Afterwards.** Every record the new install sent under its own earlier id gets a deletion (so the
+  PC drops those copies of the seeds); the cursor is where the read ended; every day is marked for the
+  (now) notes, the calendar and the notes for the PC, which then write by their usual rules.
 
 ## Sync order
 

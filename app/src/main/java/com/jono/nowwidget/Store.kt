@@ -54,6 +54,7 @@ import com.jono.nowwidget.core.Reading
 import com.jono.nowwidget.core.Sleep
 import com.jono.nowwidget.core.Tallies
 import com.jono.nowwidget.core.HubDayNotes
+import com.jono.nowwidget.core.HubRecords
 import com.jono.nowwidget.core.SleepLine
 import com.jono.nowwidget.core.Tracker
 import com.jono.nowwidget.core.TrackerKind
@@ -580,9 +581,10 @@ object Store {
             args(e.start, e.start, e.id),
         ).use { c -> if (c.moveToFirst()) readEntry(c) else null }
 
-    private fun insert(ctx: Context, activityId: Long, start: Long, contextId: Long? = null, title: String? = null): Long {
+    private fun insert(ctx: Context, activityId: Long, start: Long, contextId: Long? = null, title: String? = null, atId: Long? = null): Long {
         val t = FreeWrite.clean(title)
         val id = db(ctx).insertOrThrow("entry", null, ContentValues().apply {
+            if (atId != null) put("id", atId)
             put("activity_id", activityId)
             put("start_ms", start)
             if (contextId != null) put("context_id", contextId) else putNull("context_id")
@@ -2365,13 +2367,15 @@ object Store {
      */
     fun hubPutEntry(
         ctx: Context, id: Long?, activityId: Long, start: Long, links: Set<Long>, contextId: Long?, title: String?, extras: Set<Long>,
+        atId: Boolean = false,
     ): Long {
         if (id != null && startOf(ctx, id) != null) {
             updateEntry(ctx, id, activityId, start, links, contextId, title, extras)
             return id
         }
         return tx(ctx) {
-            val nid = insert(ctx, activityId, start, contextId, title)
+            // A restore puts the adopted device's entry back at its own row id ([HubRestore]).
+            val nid = insert(ctx, activityId, start, contextId, title, if (atId) id else null)
             writeLinks(ctx, nid, links)
             writeExtras(ctx, nid, extras - activityId)
             nid
@@ -2386,7 +2390,7 @@ object Store {
     fun hubPutMoment(
         ctx: Context, id: Long?, ts: Long, kind: String, title: String, text: String, moodId: Long?, entryId: Long?,
         tags: Collection<Long>, refs: Collection<Pair<String, Long>>, src: String?,
-        trackerId: Long? = null, value: String = "", amount: Double? = null,
+        trackerId: Long? = null, value: String = "", amount: Double? = null, atId: Boolean = false,
     ): Long = tx(ctx) { d ->
         var row = id?.let { i -> d.rawQuery("SELECT ts FROM moment WHERE id = ?", args(i)).use { c -> if (c.moveToFirst()) i to c.getLong(0) else null } }
         if (row == null && src != null) {
@@ -2406,6 +2410,8 @@ object Store {
             dirtyDay(ctx, row.second)
             row.first
         } else {
+            // A restore puts the adopted device's moment back at its own row id ([HubRestore]).
+            if (atId && id != null) v.put("id", id)
             d.insertOrThrow("moment", null, v)
         }
         d.delete("moment_tag", "moment_id=?", args(mid))
@@ -2569,6 +2575,56 @@ object Store {
         }
         if (changed) markWrittenDirty(ctx) else exportersChanged(ctx)
         return rid
+    }
+
+    // --- Restoring a phone from the hub (HubRestore; the steps are in HubSync.restore) ---
+
+    /** How many entries and moments the log has: a restore is only offered while both are 0. */
+    fun logCounts(ctx: Context): Pair<Long, Long> =
+        db(ctx).rawQuery(StoreSql.LOG_COUNTS, null).use { c -> if (c.moveToFirst()) c.getLong(0) to c.getLong(1) else 0L to 0L }
+
+    /**
+     * A restore's plan, in one transaction (so an interrupted one is either all there or not at
+     * all): the sync [rows] (records mapped onto rows here, deletions remembered, rows sent under a
+     * fresh id), the rows made ahead for records that are new here ([placeholders]: letter, id),
+     * and each table's next id moved above [nextIds] (table name → highest id in use).
+     * The (now) notes sent by this install before are forgotten (they were under its old id).
+     */
+    fun hubRestorePrepare(ctx: Context, rows: Collection<HubRow>, placeholders: Collection<Pair<Char, Long>>, nextIds: Map<String, Long>) {
+        tx(ctx) { d ->
+            nextIds.forEach { (table, max) ->
+                d.execSQL(StoreSql.RESTORE_SEQ_ADD, arrayOf<Any>(table, table))
+                d.execSQL(StoreSql.RESTORE_SEQ_RAISE, arrayOf<Any>(max, table))
+            }
+            placeholders.forEach { (letter, id) ->
+                val sql = when (letter) {
+                    HubRecords.ACT -> StoreSql.RESTORE_ACT_ROW
+                    HubRecords.LINK -> StoreSql.RESTORE_LINK_ROW
+                    HubRecords.MOOD -> StoreSql.RESTORE_MOOD_ROW
+                    HubRecords.TAG -> StoreSql.RESTORE_TAG_ROW
+                    HubRecords.TRACKER -> StoreSql.RESTORE_TRACKER_ROW
+                    else -> throw IllegalArgumentException("letter $letter")
+                }
+                d.execSQL(sql, arrayOf<Any>(id))
+            }
+            saveHubRows(ctx, rows)
+            d.execSQL("DELETE FROM export_state WHERE target = ?", arrayOf<Any>(HUB_NOTE))
+        }
+    }
+
+    /** A tracker a restore made gets the preset its record has (the row made ahead had none). */
+    fun hubRestoreTrackerPreset(ctx: Context, id: Long, preset: String) {
+        db(ctx).execSQL(StoreSql.RESTORE_TRACKER_PRESET, arrayOf<Any>(preset, id))
+    }
+
+    /**
+     * After a restore: every day with something on it is written out again (the (now) notes, the
+     * calendar, the notes for the PC), each by its own rules, since this install never wrote them.
+     */
+    fun restoredDaysDirty(ctx: Context) {
+        val days = hubAllDays(ctx)
+        listOf(OBSIDIAN, CALENDAR, HUB_NOTE).forEach { markDaysDirty(ctx, it, days) }
+        exportersChanged(ctx)
     }
 
     /** Every diary day with an entry or a moment, for the first send of a whole log. */
