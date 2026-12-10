@@ -60,10 +60,11 @@ object HubPrefs {
     fun setCursor(ctx: Context, v: Long, epoch: Long) = p(ctx).edit().putLong("hub_cursor", v).putLong("hub_epoch", epoch).apply()
 
     /**
-     * Once per install of a build that takes in other devices' activities, links and trackers: the
-     * hub is read again from the start, so the ones an older build skipped (and moved past) come in.
+     * Once per install of a build that takes in more of other devices' records (1: activities, links
+     * and trackers; 2: moods and feeling words): the hub is read again from the start, so the ones an
+     * older build skipped (and moved past) come in. Records already here are skipped by version.
      */
-    private const val DEFS_READ = 1
+    private const val DEFS_READ = 2
     fun needsReread(ctx: Context): Boolean = p(ctx).getInt("hub_defs_read", 0) < DEFS_READ
     fun setReread(ctx: Context) = p(ctx).edit().putInt("hub_defs_read", DEFS_READ).apply()
 
@@ -532,8 +533,7 @@ object HubSync {
                 when (letter) {
                     HubRecords.ENTRY -> applyEntry(ctx, ids, gid, v, r)
                     HubRecords.MOMENT -> applyMoment(ctx, ids, gid, v, r)
-                    HubRecords.ACT, HubRecords.LINK, HubRecords.TRACKER -> applyDefinition(ctx, ids, letter, gid, v, r, taken)
-                    // Moods and feeling words are made on the phone; another device's versions of them aren't taken in yet.
+                    HubRecords.ACT, HubRecords.LINK, HubRecords.TRACKER, HubRecords.MOOD, HubRecords.TAG -> applyDefinition(ctx, ids, letter, gid, v, r, taken)
                     else -> false
                 }
             } catch (e: Exception) {
@@ -579,9 +579,9 @@ object HubSync {
     }
 
     /**
-     * Another device's activity, person/place/context or tracker (the PC's Edit view), merged by the
-     * phone's rules ([HubMerge]): never deleted (archived), a vault note's link keeps its title, a
-     * tracker with readings keeps its kind and unit. A new one becomes a local row, unless a row by
+     * Another device's activity, person/place/context, tracker, mood or feeling word (the PC's Edit
+     * view), merged by the phone's rules ([HubMerge]): never deleted (archived), a vault note's link
+     * keeps its title, a tracker with readings keeps its kind and unit, a mood's level stays 1–5. A new one becomes a local row, unless a row by
      * that name is already on the hub (another install's copy): that isn't taken in. When the phone
      * ends up with something other than the record (kept back, or tidied), its own version is sent
      * back next, so every device ends up the same.
@@ -667,6 +667,46 @@ object HubSync {
                 val m = HubMerge.link(have, have != null && (have.inVault || have.fromVault), r) ?: return notTaken(null).let { del }
                 id = Store.hubPutLink(ctx, have?.id, m.row)
                 rec = HubRecords.link(gid, Store.allLinks(ctx).firstOrNull { it.id == id } ?: return false)
+                kept = m.kept
+            }
+            HubRecords.MOOD -> {
+                val moods = Store.allMoods(ctx)
+                var have = local?.let { l -> moods.firstOrNull { it.id == l } }
+                if (have == null && !del) {
+                    val name = HubRecords.str(r, "name")?.trim().orEmpty()
+                    val same = HubMerge.sameName(moods.map { HubMerge.Named(it.id, it.name, it.archived) }, name) { ids.claimed(letter, it) }
+                    when (val n = HubMerge.newRow(ids.dev, gid, same?.id, same != null && ids.claimed(letter, same.id))) {
+                        HubMerge.NewRow.Skip -> return notTaken("didn't add the mood $name: there's one by that name")
+                        HubMerge.NewRow.Create -> {}
+                        is HubMerge.NewRow.Use -> {
+                            if (n.alias) return shareRow(n.id, "the PC's mood $name is the one here")
+                            have = moods.firstOrNull { it.id == n.id }
+                        }
+                    }
+                }
+                val m = HubMerge.mood(have, r) ?: return notTaken(null).let { del }
+                id = Store.hubPutMood(ctx, have?.id, m.row)
+                rec = HubRecords.mood(gid, Store.allMoods(ctx).firstOrNull { it.id == id } ?: return false)
+                kept = m.kept
+            }
+            HubRecords.TAG -> {
+                val tags = Store.allTags(ctx)
+                var have = local?.let { l -> tags.firstOrNull { it.id == l } }
+                if (have == null && !del) {
+                    val name = HubRecords.str(r, "name")?.trim().orEmpty()
+                    val same = HubMerge.sameName(tags.map { HubMerge.Named(it.id, it.name, it.archived) }, name) { ids.claimed(letter, it) }
+                    when (val n = HubMerge.newRow(ids.dev, gid, same?.id, same != null && ids.claimed(letter, same.id))) {
+                        HubMerge.NewRow.Skip -> return notTaken("didn't add the feeling word $name: there's one by that name")
+                        HubMerge.NewRow.Create -> {}
+                        is HubMerge.NewRow.Use -> {
+                            if (n.alias) return shareRow(n.id, "the PC's feeling word $name is the one here")
+                            have = tags.firstOrNull { it.id == n.id }
+                        }
+                    }
+                }
+                val m = HubMerge.tag(have, r) ?: return notTaken(null).let { del }
+                id = Store.hubPutTag(ctx, have?.id, m.row)
+                rec = HubRecords.tag(gid, Store.allTags(ctx).firstOrNull { it.id == id } ?: return false)
                 kept = m.kept
             }
             else -> {

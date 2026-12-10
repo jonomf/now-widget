@@ -62,18 +62,22 @@ Fields by kind (ids of other records are global ids; the "doing nothing" activit
   record it made, and a writer stops writing a day whose newest record is a deletion. Only the phone
   makes them. The phone ignores `day` records from other devices.
 
-Who makes what: entries and moments come from every device. Activities, links and trackers are
-made on the phone and can be edited on the PC (copy the latest version, change only the edited
+Who makes what: entries and moments come from every device. Activities, links, trackers, moods and
+feeling words (`tag`) are made on the phone and can be edited on the PC (copy the latest version, change only the edited
 fields); the phone applies another device's version by its own rules and, when it keeps something
 back, sends its own version back so every device ends up with it: nothing is ever deleted (a
 deletion archives), a link that's a vault note keeps its `title`, a tracker with readings keeps its
 `kind` and `unit`, an existing tracker keeps its `preset`, a new tracker gets a `preset` only if no
-tracker has it yet, and a new record whose name is already taken on the phone isn't taken in. An
+tracker has it yet, a mood's `level` must be 1–5 (another keeps the phone's; a new mood with none gets 3;
+a changed level is taken, so feelings already logged with it show at the new level), and a new record
+whose name is already taken on the phone (moods and feeling words: any case) becomes that row, or
+shares it when another record already names it; a phone install's other than the phone's own isn't
+taken in. An
 activity's `parents` are taken after every record of the batch (so a parent made in the same sync
 is found), oldest version first; one that would make a loop is tried again after the others (another
 record of the batch may undo it). Ids the phone doesn't have are left out, and a choice that still
-loops keeps the phone's parents; either way the phone sends its version back. Moods and feeling words are made on
-the phone only.
+loops keeps the phone's parents; either way the phone sends its version back. A phone build that first takes in moods and feeling
+words reads the hub again from the start once, so edits an older build skipped come in.
 
 Unknown keys: both devices ignore a key they don't know. Builds from before categories (phone build
 29, PC build 15) take an `act` with `parents` as if it had none and don't send anything back for it

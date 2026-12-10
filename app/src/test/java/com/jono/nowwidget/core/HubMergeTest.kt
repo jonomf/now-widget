@@ -168,6 +168,91 @@ class HubMergeTest {
         assertEquals("pc-1:k:q", c["k:2"])
     }
 
+    // --- Moods and feeling words (the PC's Edit view) ---
+
+    private val good = Mood(2, "good", 2, "🙂", 1, false)
+    private val calm = FeelingTag(4, "calm", "🍃", 3, false)
+
+    @Test
+    fun aMoodRenameEmojiAndLevelAreTaken() {
+        val r = edited(HubRecords.mood("ph-3f9a1c:m:2", good), "name" to "Fine", "emoji" to "🙃", "level" to 3L)
+        val m = HubMerge.mood(good, r)!!
+        assertEquals("a new level is taken: old feelings show at it", good.copy(name = "Fine", emoji = "🙃", level = 3), m.row)
+        assertTrue(m.kept.isEmpty())
+        assertTrue(HubMerge.same(HubRecords.mood("ph-3f9a1c:m:2", m.row), r))
+    }
+
+    @Test
+    fun aMoodLevelOutside1To5KeepsThePhonesAndANewOneGetsTheMiddle() {
+        val bad = HubMerge.mood(good, edited(HubRecords.mood("ph-3f9a1c:m:2", good), "level" to 9L))!!
+        assertEquals(2, bad.row.level)
+        assertEquals(1, bad.kept.size)
+        assertFalse("then the phone's version goes back", HubMerge.same(HubRecords.mood("ph-3f9a1c:m:2", bad.row), edited(HubRecords.mood("ph-3f9a1c:m:2", good), "level" to 9L)))
+        assertEquals(2, HubMerge.mood(good, edited(HubRecords.mood("ph-3f9a1c:m:2", good), "level" to 0L))!!.row.level)
+        val fresh = HubMerge.mood(null, mapOf("k" to "mood", "id" to "pc-1:m:x", "name" to "Up and Down"))!!
+        assertEquals(Mood(0, "Up and Down", 3, "", 0, false), fresh.row)
+        assertEquals("said, so it's sent back with its level", 1, fresh.kept.size)
+        assertEquals(5, HubMerge.mood(null, HubRecords.mood("pc-1:m:y", Mood(0, "awful", 5, "", 9, false)))!!.row.level)
+    }
+
+    @Test
+    fun aMoodOrWordDeletionOnlyArchivesAndOfNothingIsNothing() {
+        assertEquals(good.copy(archived = true), HubMerge.mood(good, HubRecords.tombstone("pc-1:m:x", "mood"))!!.row)
+        assertNull(HubMerge.mood(null, HubRecords.tombstone("pc-1:m:x", "mood")))
+        assertEquals(calm.copy(archived = true), HubMerge.tag(calm, HubRecords.tombstone("pc-1:t:x", "tag"))!!.row)
+        assertNull(HubMerge.tag(null, HubRecords.tombstone("pc-1:t:x", "tag")))
+    }
+
+    @Test
+    fun aBlankMoodOrWordNameKeepsTheOldOneAndANewOneNeedsAName() {
+        val m = HubMerge.mood(good, edited(HubRecords.mood("ph-3f9a1c:m:2", good), "name" to " "))!!
+        assertEquals("good", m.row.name)
+        assertEquals(1, m.kept.size)
+        assertNull(HubMerge.mood(null, mapOf("k" to "mood", "id" to "pc-1:m:x", "level" to 2L)))
+        val t = HubMerge.tag(calm, edited(HubRecords.tag("ph-3f9a1c:t:4", calm), "name" to ""))!!
+        assertEquals("calm", t.row.name)
+        assertEquals(1, t.kept.size)
+        assertNull(HubMerge.tag(null, mapOf("k" to "tag", "id" to "pc-1:t:x", "emoji" to "🍃")))
+    }
+
+    @Test
+    fun aWordRenameArchiveAndUnarchiveAreTaken() {
+        val r = edited(HubRecords.tag("ph-3f9a1c:t:4", calm), "name" to "peaceful", "emoji" to "", "archived" to true)
+        val m = HubMerge.tag(calm, r)!!
+        assertEquals(calm.copy(name = "peaceful", emoji = "", archived = true), m.row)
+        assertTrue(HubMerge.same(HubRecords.tag("ph-3f9a1c:t:4", m.row), r))
+        assertFalse(HubMerge.tag(m.row, edited(HubRecords.tag("ph-3f9a1c:t:4", m.row), "archived" to false))!!.row.archived)
+        val fresh = HubMerge.tag(null, HubRecords.tag("pc-1:t:x", FeelingTag(0, " tired ", "😴", 7, false)))!!
+        assertEquals(FeelingTag(0, "tired", "😴", 7, false), fresh.row)
+    }
+
+    @Test
+    fun moodAndWordEncodingsAreUnchanged() {
+        // Merging reads the pinned shapes (HubRecordsTest's golden texts) as they are, with nothing kept back.
+        val m = HubMerge.mood(good, HubRecords.mood("ph-3f9a1c:m:2", good) + mapOf("v" to 1L, "dev" to "pc-1"))!!
+        assertEquals(good, m.row)
+        assertTrue(m.kept.isEmpty())
+        assertEquals(calm, HubMerge.tag(calm, HubRecords.tag("ph-3f9a1c:t:4", calm))!!.row)
+    }
+
+    @Test
+    fun aNewMoodOrWordByANameHereIsThatRow() {
+        val rows = listOf(
+            HubMerge.Named(1, "Tired", true),
+            HubMerge.Named(2, "tired ", false),
+            HubMerge.Named(3, "TIRED", false),
+            HubMerge.Named(4, "calm", false),
+        )
+        assertEquals("in use over archived, then oldest", 2L, HubMerge.sameName(rows, " tired") { false }?.id)
+        assertEquals("one no record names yet first", 3L, HubMerge.sameName(rows, "tired") { it == 2L }?.id)
+        assertEquals("all named: still the one, shared", 2L, HubMerge.sameName(rows, "tired") { true }?.id)
+        assertNull(HubMerge.sameName(rows, "happy") { false })
+        assertNull(HubMerge.sameName(rows, "  ") { false })
+        // Then newRow decides: the PC's new "tired" uses row 2, shared when another record already names it.
+        assertEquals(HubMerge.NewRow.Use(2, alias = true), HubMerge.newRow("ph-3f9a1c", "pc-1:t:x", 2, true))
+        assertEquals(HubMerge.NewRow.Skip, HubMerge.newRow("ph-3f9a1c", "ph-000000:m:2", null, false))
+    }
+
     // --- What an activity counts toward (parents) ---
 
     private val ids = mapOf("ph-3f9a1c:a:1" to 1L, "ph-3f9a1c:a:10" to 10L, "pc-1a2b3c:a:x" to 11L, "ph-3f9a1c:a:20" to 20L)

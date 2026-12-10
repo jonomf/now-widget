@@ -2467,6 +2467,41 @@ object Store {
     }
 
     /**
+     * A mood from another device ([HubMerge.mood]): updates row [id] or makes one. Returns the row
+     * id. Never deletes. A change that shows in what's written out (name, emoji, level) redoes the
+     * written days, as an edit here does: feelings already logged with it show at its new level.
+     */
+    fun hubPutMood(ctx: Context, id: Long?, m: Mood): Long {
+        val v = ContentValues().apply {
+            put("name", m.name.trim())
+            put("emoji", m.emoji.trim())
+            put("level", m.level.coerceIn(1, 5))
+            put("pos", m.pos)
+            put("archived", if (m.archived) 1 else 0)
+        }
+        val old = id?.let { i -> allMoods(ctx).firstOrNull { it.id == i } }
+        if (old == null) return db(ctx).insertOrThrow("mood", null, v).also { exportersChanged(ctx) }
+        db(ctx).update("mood", v, "id=?", args(old.id))
+        if (old.name != m.name.trim() || old.emoji != m.emoji.trim() || old.level != m.level.coerceIn(1, 5)) markWrittenDirty(ctx)
+        return old.id
+    }
+
+    /** A feeling word from another device ([HubMerge.tag]): updates row [id] or makes one. Returns the row id. Never deletes. */
+    fun hubPutTag(ctx: Context, id: Long?, t: FeelingTag): Long {
+        val v = ContentValues().apply {
+            put("name", t.name.trim())
+            put("emoji", t.emoji.trim())
+            put("pos", t.pos)
+            put("archived", if (t.archived) 1 else 0)
+        }
+        val old = id?.let { i -> allTags(ctx).firstOrNull { it.id == i } }
+        if (old == null) return db(ctx).insertOrThrow("feeling_tag", null, v).also { exportersChanged(ctx) }
+        db(ctx).update("feeling_tag", v, "id=?", args(old.id))
+        if (old.name != t.name.trim() || old.emoji != t.emoji.trim()) markWrittenDirty(ctx)
+        return old.id
+    }
+
+    /**
      * A tracker from another device ([HubMerge.tracker]): updates row [id] or makes one. Returns the
      * row id. Checked again here, in the same transaction as the write: a tracker with readings keeps
      * its kind and unit, and an existing tracker keeps its preset.

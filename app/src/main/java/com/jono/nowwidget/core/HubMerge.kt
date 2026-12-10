@@ -3,10 +3,11 @@ package com.jono.nowwidget.core
 import java.util.Locale
 
 /**
- * Another device's version of an activity, a person/place/context link or a tracker (hub/PROTOCOL.md
- * kinds `act`, `link`, `tracker`), merged onto the phone's own row by the phone's rules, so nothing
- * that comes in can break the log here:
+ * Another device's version of an activity, a person/place/context link, a tracker, a mood or a
+ * feeling word (hub/PROTOCOL.md kinds `act`, `link`, `tracker`, `mood`, `tag`), merged onto the
+ * phone's own row by the phone's rules, so nothing that comes in can break the log here:
  * - nothing is ever deleted: a deletion only archives (entries and moments still use the row);
+ * - a mood's level must be 1–5 (a change of level is taken: old feelings show at the new level);
  * - a blank name, an unknown kind and a record missing its fields keep what the phone has (a new
  *   record that can't be made sense of is not taken in: [None]);
  * - a link that's a note in the vault keeps its title (the title is the note's name);
@@ -136,6 +137,71 @@ object HubMerge {
             ),
             kept,
         )
+    }
+
+    /**
+     * A mood (the PC's Edit view: name, emoji, level, archived). A new level is taken, so feelings
+     * already logged with this mood show at its new level (in the timeline, stats and the notes).
+     * A level that isn't 1–5 keeps the phone's; a new mood with none gets the middle one (3), so
+     * the feelings that use it still come in with it. Null: a new one with no name, or a deletion of
+     * one the phone doesn't have.
+     */
+    fun mood(have: Mood?, r: Map<String, Any?>): Merged<Mood>? {
+        if (deleted(r)) return have?.let { Merged(it.copy(archived = true), emptyList()) }
+        val kept = ArrayList<String>()
+        val name = str(r, "name")?.trim()?.takeIf { it.isNotEmpty() }
+            ?: (have?.name ?: return null).also { if (r.containsKey("name")) kept.add("kept the name of the mood ${it} (a blank name)") }
+        val label = have?.name ?: name
+        val l = int(r, "level")
+        val level = when {
+            l != null && l in 1..5 -> l
+            have != null -> have.level.also { if (r.containsKey("level")) kept.add("kept $label's level (it has to be 1 to 5)") }
+            else -> 3.also { kept.add("put the mood $label at level 3 (it came with no level 1 to 5)") }
+        }
+        return Merged(
+            Mood(
+                id = have?.id ?: 0L,
+                name = name,
+                level = level,
+                emoji = str(r, "emoji")?.trim() ?: have?.emoji ?: "",
+                pos = int(r, "pos") ?: have?.pos ?: 0,
+                archived = bool(r, "archived") ?: have?.archived ?: false,
+            ),
+            kept,
+        )
+    }
+
+    /** A feeling word (name, emoji, archived). Null: a new one with no name, or a deletion of one the phone doesn't have. */
+    fun tag(have: FeelingTag?, r: Map<String, Any?>): Merged<FeelingTag>? {
+        if (deleted(r)) return have?.let { Merged(it.copy(archived = true), emptyList()) }
+        val kept = ArrayList<String>()
+        val name = str(r, "name")?.trim()?.takeIf { it.isNotEmpty() }
+            ?: (have?.name ?: return null).also { if (r.containsKey("name")) kept.add("kept the feeling word ${it} (a blank name)") }
+        return Merged(
+            FeelingTag(
+                id = have?.id ?: 0L,
+                name = name,
+                emoji = str(r, "emoji")?.trim() ?: have?.emoji ?: "",
+                pos = int(r, "pos") ?: have?.pos ?: 0,
+                archived = bool(r, "archived") ?: have?.archived ?: false,
+            ),
+            kept,
+        )
+    }
+
+    /** A row here as [sameName] needs it. */
+    data class Named(val id: Long, val name: String, val archived: Boolean)
+
+    /**
+     * The phone's row a new record by [name] (any case, trimmed) is: one no hub record names yet
+     * first, then one in use over an archived one, then the oldest. Null: none by that name. The
+     * caller then asks [newRow] with whether it's [claimed].
+     */
+    fun sameName(rows: List<Named>, name: String, claimed: (Long) -> Boolean): Named? {
+        val n = name.trim().lowercase(Locale.ROOT)
+        if (n.isEmpty()) return null
+        return rows.filter { it.name.trim().lowercase(Locale.ROOT) == n }
+            .minWithOrNull(compareBy<Named>({ if (claimed(it.id)) 1 else 0 }, { if (it.archived) 1 else 0 }, { it.id }))
     }
 
     /** What an activity's `parents` become here ([ids], local rows) and what wasn't taken ([kept]). */
