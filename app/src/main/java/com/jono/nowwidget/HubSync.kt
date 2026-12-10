@@ -397,7 +397,7 @@ object HubSync {
         } while ((sent < out.size || more) && requests < MAX_REQUESTS)
 
         // 3. Take in what other devices changed.
-        val taken = apply(ctx, ids, incoming)
+        val taken = apply(ctx, ids, incoming, reread)
         val applied = taken.applied
         val skipped = taken.skipped
         HubPrefs.setCursor(ctx, cursor, epoch)
@@ -510,7 +510,12 @@ object HubSync {
     }
 
     /** Applies the newest version of each record from other devices. */
-    private fun apply(ctx: Context, ids: Ids, incoming: List<Map<String, Any?>>): Taken {
+    /**
+     * [reread]: the one-time read from the start: a moment the phone already has at the same version
+     * gets the mood and feeling words it came without (an older build took it in before it had them),
+     * only while the phone's row is still exactly as it was taken in.
+     */
+    private fun apply(ctx: Context, ids: Ids, incoming: List<Map<String, Any?>>, reread: Boolean = false): Taken {
         val newest = LinkedHashMap<String, Map<String, Any?>>()
         for (r in incoming) {
             if (HubRecords.str(r, "dev") == ids.dev) continue
@@ -528,7 +533,16 @@ object HubSync {
             val v = HubRecords.long(r, "v") ?: 0L
             val have = ids.rows[gid]
             // What this phone has is as new or newer (it was sent or taken in already).
-            if (have != null && v <= have.v) continue
+            if (have != null && v <= have.v) {
+                if (reread && letter == HubRecords.MOMENT && have.localId != 0L && !HubRecords.bool(r, "del")) {
+                    try {
+                        if (refill(ctx, ids, gid, have, v, r)) taken.applied++
+                    } catch (e: Exception) {
+                        HubPrefs.setError(ctx, "Couldn't fill in a feeling: ${e.message ?: e.javaClass.simpleName}")
+                    }
+                }
+                continue
+            }
             val ok = try {
                 when (letter) {
                     HubRecords.ENTRY -> applyEntry(ctx, ids, gid, v, r)
@@ -672,6 +686,7 @@ object HubSync {
             HubRecords.MOOD -> {
                 val moods = Store.allMoods(ctx)
                 var have = local?.let { l -> moods.firstOrNull { it.id == l } }
+                var byName = false
                 if (have == null && !del) {
                     val name = HubRecords.str(r, "name")?.trim().orEmpty()
                     val same = HubMerge.sameName(moods.map { HubMerge.Named(it.id, it.name, it.archived) }, name) { ids.claimed(letter, it) }
@@ -681,10 +696,11 @@ object HubSync {
                         is HubMerge.NewRow.Use -> {
                             if (n.alias) return shareRow(n.id, "the PC's mood $name is the one here")
                             have = moods.firstOrNull { it.id == n.id }
+                            byName = have != null
                         }
                     }
                 }
-                val m = HubMerge.mood(have, r) ?: return notTaken(null).let { del }
+                val m = HubMerge.mood(have, r, byName) ?: return notTaken(null).let { del }
                 id = Store.hubPutMood(ctx, have?.id, m.row)
                 rec = HubRecords.mood(gid, Store.allMoods(ctx).firstOrNull { it.id == id } ?: return false)
                 kept = m.kept
@@ -764,6 +780,20 @@ object HubSync {
         return true
     }
 
+    /** The re-read's fill-in of one moment ([HubMerge.refills], [HubMerge.fill]). True when it added something. */
+    private fun refill(ctx: Context, ids: Ids, gid: String, have: Store.HubRow, v: Long, r: Map<String, Any?>): Boolean {
+        val h = Store.hubMomentById(ctx, have.localId) ?: return false
+        if (!HubMerge.refills(v, have.v, have.hash, HubRecords.hash(momentRec(ids, gid, h)))) return false
+        val refs = HubMerge.momentRefs(r, { ids.local(HubRecords.MOOD, it) }, { ids.local(HubRecords.TAG, it) }) ?: return false
+        val fill = HubMerge.fill(h.m.moodId, h.m.tags, refs) ?: return false
+        Store.hubFillMoment(ctx, h.m.id, fill.mood, fill.tags)
+        val now = Store.hubMomentById(ctx, h.m.id) ?: return false
+        val row = Store.HubRow(gid, HubRecords.MOMENT, now.m.id, dayKey(now.m.ts), HubRecords.hash(momentRec(ids, gid, now)), v)
+        Store.saveHubRows(ctx, listOf(row))
+        ids.remember(row)
+        return true
+    }
+
     private fun applyMoment(ctx: Context, ids: Ids, gid: String, v: Long, r: Map<String, Any?>): Boolean {
         val local = ids.local(HubRecords.MOMENT, gid)
         if (HubRecords.bool(r, "del")) {
@@ -774,9 +804,12 @@ object HubSync {
             return true
         }
         val ts = HubRecords.long(r, "ts") ?: return false
-        val mood = HubRecords.str(r, "mood")?.let { ids.local(HubRecords.MOOD, it) }
+        // A mood or feeling word this phone doesn't have: not taken in (nothing stored), so it comes
+        // again rather than arriving without them.
+        val feel = HubMerge.momentRefs(r, { ids.local(HubRecords.MOOD, it) }, { ids.local(HubRecords.TAG, it) }) ?: return false
+        val mood = feel.mood
         val entry = HubRecords.str(r, "entry")?.let { ids.local(HubRecords.ENTRY, it) }
-        val tags = HubRecords.ids(r, "tags").mapNotNull { ids.local(HubRecords.TAG, it) }
+        val tags = feel.tags
         val refs = HubRecords.refs(r).mapNotNull { (k, id) ->
             ids.local(if (k == "activity") HubRecords.ACT else HubRecords.LINK, id)?.let { k to it }
         }

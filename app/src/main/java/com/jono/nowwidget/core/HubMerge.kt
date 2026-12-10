@@ -143,10 +143,12 @@ object HubMerge {
      * A mood (the PC's Edit view: name, emoji, level, archived). A new level is taken, so feelings
      * already logged with this mood show at its new level (in the timeline, stats and the notes).
      * A level that isn't 1–5 keeps the phone's; a new mood with none gets the middle one (3), so
-     * the feelings that use it still come in with it. Null: a new one with no name, or a deletion of
-     * one the phone doesn't have.
+     * the feelings that use it still come in with it. [byName]: [have] is the phone's mood by the same
+     * name (a new record matched onto it, not the record's own row): it keeps its level, since the
+     * feelings already logged with it were rated on that level. Null: a new one with no name, or a
+     * deletion of one the phone doesn't have.
      */
-    fun mood(have: Mood?, r: Map<String, Any?>): Merged<Mood>? {
+    fun mood(have: Mood?, r: Map<String, Any?>, byName: Boolean = false): Merged<Mood>? {
         if (deleted(r)) return have?.let { Merged(it.copy(archived = true), emptyList()) }
         val kept = ArrayList<String>()
         val name = str(r, "name")?.trim()?.takeIf { it.isNotEmpty() }
@@ -154,6 +156,8 @@ object HubMerge {
         val label = have?.name ?: name
         val l = int(r, "level")
         val level = when {
+            byName && have != null && l != null && l != have.level ->
+                have.level.also { kept.add("kept $label's level ${have.level} (it was already on this phone)") }
             l != null && l in 1..5 -> l
             have != null -> have.level.also { if (r.containsKey("level")) kept.add("kept $label's level (it has to be 1 to 5)") }
             else -> 3.also { kept.add("put the mood $label at level 3 (it came with no level 1 to 5)") }
@@ -187,6 +191,41 @@ object HubMerge {
             ),
             kept,
         )
+    }
+
+    /** What a moment's `mood` and `tags` are here: local rows. */
+    data class MomentRefs(val mood: Long?, val tags: List<Long>)
+
+    /**
+     * A moment record's mood and feeling words as local rows, or null when any of them isn't on this
+     * phone (yet): the moment is then not taken in, and comes again (like a reading of a tracker the
+     * phone doesn't have), so it never arrives without its mood or words.
+     */
+    fun momentRefs(r: Map<String, Any?>, mood: (String) -> Long?, tag: (String) -> Long?): MomentRefs? {
+        val m = HubRecords.str(r, "mood")?.takeIf { it.isNotEmpty() }?.let { g -> mood(g) ?: return null }
+        val tags = HubRecords.ids(r, "tags").map { g -> tag(g) ?: return null }
+        return MomentRefs(m, tags.distinct())
+    }
+
+    /**
+     * Whether the one-time re-read fills in a moment the phone already took in: only the version it
+     * took ([v] == [haveV]) and only while the phone's row is exactly as it was taken in
+     * ([localHash] == [haveHash]): a newer edit on either side is never overwritten.
+     */
+    fun refills(v: Long, haveV: Long, haveHash: String, localHash: String): Boolean =
+        v == haveV && haveHash.isNotEmpty() && haveHash != "-" && haveHash == localHash
+
+    /** What [fill] adds: a mood (null: none to set) and feeling words. */
+    data class Fill(val mood: Long?, val tags: List<Long>)
+
+    /**
+     * What a moment taken in earlier without its mood or words gets now: only what's missing (a mood
+     * when it has none; words it doesn't have). Null: nothing to add.
+     */
+    fun fill(localMood: Long?, localTags: Collection<Long>, refs: MomentRefs): Fill? {
+        val mood = if (localMood == null) refs.mood else null
+        val tags = refs.tags.filter { it !in localTags }.distinct()
+        return if (mood == null && tags.isEmpty()) null else Fill(mood, tags)
     }
 
     /** A row here as [sameName] needs it. */

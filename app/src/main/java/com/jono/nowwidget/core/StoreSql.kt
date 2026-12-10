@@ -189,5 +189,29 @@ object StoreSql {
 
     /** A hub record with no tracker for a row that is a reading (an older device's copy): it stays a reading. */
     const val HUB_KEEP_READING = "UPDATE moment SET kind = 'tracker' WHERE id = ? AND tracker_id IS NOT NULL"
+
+    /** A new mood's place: after the others of its level and better (level), so the faces stay in order. */
+    const val MOOD_POS_FOR_LEVEL = "SELECT COALESCE(MAX(pos), -1) + 1 FROM mood WHERE level <= ?"
+
+    /** Makes room at that pos for a new mood. */
+    const val MOOD_MAKE_ROOM = "UPDATE mood SET pos = pos + 1 WHERE pos >= ?"
+
+    /** A mood from the hub: name, emoji, level, pos, archived. */
+    const val HUB_INSERT_MOOD = "INSERT INTO mood (name, emoji, level, pos, archived) VALUES (?, ?, ?, ?, ?)"
+
+    /** A mood from the hub onto its row: name, emoji, level, pos, archived, id. */
+    const val HUB_UPDATE_MOOD = "UPDATE mood SET name = ?, emoji = ?, level = ?, pos = ?, archived = ? WHERE id = ?"
+
+    /** A feeling word from the hub: name, emoji, pos, archived. */
+    const val HUB_INSERT_TAG = "INSERT INTO feeling_tag (name, emoji, pos, archived) VALUES (?, ?, ?, ?)"
+
+    /** A feeling word from the hub onto its row: name, emoji, pos, archived, id. */
+    const val HUB_UPDATE_TAG = "UPDATE feeling_tag SET name = ?, emoji = ?, pos = ?, archived = ? WHERE id = ?"
+
+    /** The re-read fills in a moment's missing mood (mood, id): never replaces one it has. */
+    const val HUB_FILL_MOOD = "UPDATE moment SET mood_id = ? WHERE id = ? AND mood_id IS NULL"
+
+    /** The re-read adds a feeling word a moment is missing (moment, tag). */
+    const val HUB_FILL_TAG = "INSERT OR IGNORE INTO moment_tag (moment_id, tag_id) VALUES (?, ?)"
     // END STORE_SQL
 }

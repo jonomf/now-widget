@@ -253,6 +253,45 @@ class HubMergeTest {
         assertEquals(HubMerge.NewRow.Skip, HubMerge.newRow("ph-3f9a1c", "ph-000000:m:2", null, false))
     }
 
+    @Test
+    fun aNewMoodMatchedByNameKeepsThePhonesLevel() {
+        val r = HubRecords.mood("pc-1:m:x", Mood(0, "Good", 4, "🙂", 9, false))
+        val m = HubMerge.mood(good, r, byName = true)!!
+        assertEquals("the feelings here were rated on its level", 2, m.row.level)
+        assertEquals("Good", m.row.name)
+        assertEquals("said, and the phone's version goes back", 1, m.kept.size)
+        assertEquals("the same level: nothing kept", emptyList<String>(), HubMerge.mood(good, HubRecords.mood("pc-1:m:x", good.copy(id = 0)), byName = true)!!.kept)
+        assertEquals("its own row: a new level is taken", 4, HubMerge.mood(good, r)!!.row.level)
+    }
+
+    private val moodRows = mapOf("ph-3f9a1c:m:2" to 2L, "pc-1:m:x" to 7L)
+    private val tagRows = mapOf("ph-3f9a1c:t:4" to 4L, "pc-1:t:y" to 8L)
+
+    private fun feeling(mood: String?, vararg tags: String) =
+        HubRecords.moment("pc-1:n:z", 5, MomentKind.FEELING, "", "", mood, null, tags.toList(), emptyList(), null)
+
+    @Test
+    fun aMomentWithAMoodOrWordNotHereIsNotTakenIn() {
+        assertNull("its mood isn't here (yet)", HubMerge.momentRefs(feeling("pc-1:m:new"), { moodRows[it] }, { tagRows[it] }))
+        assertNull("one of its words isn't here", HubMerge.momentRefs(feeling("pc-1:m:x", "pc-1:t:y", "pc-1:t:gone"), { moodRows[it] }, { tagRows[it] }))
+        assertEquals(HubMerge.MomentRefs(7L, listOf(4L, 8L)), HubMerge.momentRefs(feeling("pc-1:m:x", "pc-1:t:y", "ph-3f9a1c:t:4"), { moodRows[it] }, { tagRows[it] })
+            ?.let { it.copy(tags = it.tags.sorted()) })
+        assertEquals("a note: no mood, no words", HubMerge.MomentRefs(null, emptyList()), HubMerge.momentRefs(feeling(null), { null }, { null }))
+    }
+
+    @Test
+    fun theRereadFillsOnlyWhatsMissingOnAnUntouchedMoment() {
+        assertTrue(HubMerge.refills(10, 10, "abc", "abc"))
+        assertFalse("the phone edited it since", HubMerge.refills(10, 10, "abc", "def"))
+        assertFalse("another version", HubMerge.refills(9, 10, "abc", "abc"))
+        assertFalse("not taken in", HubMerge.refills(10, 10, "-", "-"))
+        assertFalse(HubMerge.refills(10, 10, "", ""))
+        val refs = HubMerge.MomentRefs(7L, listOf(4L, 8L))
+        assertEquals(HubMerge.Fill(7L, listOf(4L, 8L)), HubMerge.fill(null, emptyList(), refs))
+        assertEquals("a mood it has is never replaced", HubMerge.Fill(null, listOf(8L)), HubMerge.fill(2L, listOf(4L), refs))
+        assertNull("nothing missing", HubMerge.fill(2L, listOf(4L, 8L), refs))
+    }
+
     // --- What an activity counts toward (parents) ---
 
     private val ids = mapOf("ph-3f9a1c:a:1" to 1L, "ph-3f9a1c:a:10" to 10L, "pc-1a2b3c:a:x" to 11L, "ph-3f9a1c:a:20" to 20L)

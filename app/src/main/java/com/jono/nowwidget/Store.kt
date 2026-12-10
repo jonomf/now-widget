@@ -491,16 +491,19 @@ object Store {
             return id
         }
         return tx(ctx) { d ->
-            val pos = d.rawQuery(
-                "SELECT COALESCE(MAX(pos), -1) + 1 FROM mood WHERE level <= ?", args(level),
-            ).use { c ->
-                c.moveToFirst()
-                c.getInt(0)
-            }
-            d.execSQL("UPDATE mood SET pos = pos + 1 WHERE pos >= ?", arrayOf<Any>(pos))
-            v.put("pos", pos)
+            v.put("pos", moodRoom(d, level))
             d.insertOrThrow("mood", null, v)
         }
+    }
+
+    /** The pos for a new mood of [level] (after the others of its level), with room made for it. */
+    private fun moodRoom(d: SQLiteDatabase, level: Int): Int {
+        val pos = d.rawQuery(StoreSql.MOOD_POS_FOR_LEVEL, args(level.coerceIn(1, 5))).use { c ->
+            c.moveToFirst()
+            c.getInt(0)
+        }
+        d.execSQL(StoreSql.MOOD_MAKE_ROOM, arrayOf<Any>(pos))
+        return pos
     }
 
     fun allTags(ctx: Context): List<FeelingTag> {
@@ -2472,33 +2475,66 @@ object Store {
      * written days, as an edit here does: feelings already logged with it show at its new level.
      */
     fun hubPutMood(ctx: Context, id: Long?, m: Mood): Long {
-        val v = ContentValues().apply {
-            put("name", m.name.trim())
-            put("emoji", m.emoji.trim())
-            put("level", m.level.coerceIn(1, 5))
-            put("pos", m.pos)
-            put("archived", if (m.archived) 1 else 0)
-        }
+        val name = m.name.trim()
+        val emoji = m.emoji.trim()
+        val level = m.level.coerceIn(1, 5)
+        val arch = if (m.archived) 1L else 0L
         val old = id?.let { i -> allMoods(ctx).firstOrNull { it.id == i } }
-        if (old == null) return db(ctx).insertOrThrow("mood", null, v).also { exportersChanged(ctx) }
-        db(ctx).update("mood", v, "id=?", args(old.id))
-        if (old.name != m.name.trim() || old.emoji != m.emoji.trim() || old.level != m.level.coerceIn(1, 5)) markWrittenDirty(ctx)
+        if (old == null) {
+            // A new one goes after the others of its level, as one added here does (the record's pos isn't used).
+            val nid = tx(ctx) { d ->
+                val pos = moodRoom(d, level)
+                d.compileStatement(StoreSql.HUB_INSERT_MOOD).use { st ->
+                    st.bindAll(name, emoji, level.toLong(), pos.toLong(), arch)
+                    st.executeInsert()
+                }
+            }
+            exportersChanged(ctx)
+            return nid
+        }
+        db(ctx).compileStatement(StoreSql.HUB_UPDATE_MOOD).use { st ->
+            st.bindAll(name, emoji, level.toLong(), m.pos.toLong(), arch, old.id)
+            st.executeUpdateDelete()
+        }
+        if (old.name != name || old.emoji != emoji || old.level != level) markWrittenDirty(ctx)
         return old.id
     }
 
     /** A feeling word from another device ([HubMerge.tag]): updates row [id] or makes one. Returns the row id. Never deletes. */
     fun hubPutTag(ctx: Context, id: Long?, t: FeelingTag): Long {
-        val v = ContentValues().apply {
-            put("name", t.name.trim())
-            put("emoji", t.emoji.trim())
-            put("pos", t.pos)
-            put("archived", if (t.archived) 1 else 0)
-        }
+        val name = t.name.trim()
+        val emoji = t.emoji.trim()
+        val arch = if (t.archived) 1L else 0L
         val old = id?.let { i -> allTags(ctx).firstOrNull { it.id == i } }
-        if (old == null) return db(ctx).insertOrThrow("feeling_tag", null, v).also { exportersChanged(ctx) }
-        db(ctx).update("feeling_tag", v, "id=?", args(old.id))
-        if (old.name != t.name.trim() || old.emoji != t.emoji.trim()) markWrittenDirty(ctx)
+        if (old == null) {
+            val nid = db(ctx).compileStatement(StoreSql.HUB_INSERT_TAG).use { st ->
+                st.bindAll(name, emoji, t.pos.toLong(), arch)
+                st.executeInsert()
+            }
+            exportersChanged(ctx)
+            return nid
+        }
+        db(ctx).compileStatement(StoreSql.HUB_UPDATE_TAG).use { st ->
+            st.bindAll(name, emoji, t.pos.toLong(), arch, old.id)
+            st.executeUpdateDelete()
+        }
+        if (old.name != name || old.emoji != emoji) markWrittenDirty(ctx)
         return old.id
+    }
+
+    /**
+     * The one-time re-read fills in a moment taken in earlier without its mood or feeling words
+     * ([HubMerge.fill]): a mood only where it has none, words it doesn't have. Marks its day.
+     */
+    fun hubFillMoment(ctx: Context, id: Long, mood: Long?, tags: Collection<Long>) {
+        val ts = tx(ctx) { d ->
+            val ts = d.rawQuery("SELECT ts FROM moment WHERE id = ?", args(id)).use { c -> if (c.moveToFirst()) c.getLong(0) else null }
+                ?: return@tx null
+            if (mood != null) d.execSQL(StoreSql.HUB_FILL_MOOD, arrayOf<Any>(mood, id))
+            tags.distinct().forEach { d.execSQL(StoreSql.HUB_FILL_TAG, arrayOf<Any>(id, it)) }
+            ts
+        }
+        if (ts != null) dirtyDay(ctx, ts)
     }
 
     /**

@@ -665,6 +665,52 @@ def test_readings():
     check(db.execute('SELECT kind, tracker_id, value, amount FROM moment WHERE id = 99').fetchone() == ('tracker', 2, '', None), 'hub reading set')
 
 
+
+# --- Moods and feeling words from the hub (Store.hubPutMood / hubPutTag / hubFillMoment) ---
+
+def test_hub_moods_and_words():
+    db = fresh_v2()
+    moods = lambda: db.execute('SELECT name, level, pos FROM mood ORDER BY pos, id').fetchall()
+    before = moods()
+    check([l for _, l, _ in before] == sorted(l for _, l, _ in before), 'seeded moods are in level order: %r' % before)
+
+    def put_mood(name, emoji, level, archived=0):
+        # Store.moodRoom then HUB_INSERT_MOOD, as hubPutMood does for a new one (the record's pos unused).
+        pos = one(db, SQL['MOOD_POS_FOR_LEVEL'], (level,))
+        db.execute(SQL['MOOD_MAKE_ROOM'], (pos,))
+        return db.execute(SQL['HUB_INSERT_MOOD'], (name, emoji, level, pos, archived)).lastrowid
+
+    up = put_mood('Up and Down', '', 3)
+    got = moods()
+    check([l for _, l, _ in got] == sorted(l for _, l, _ in got), 'a new mood goes after the others of its level: %r' % got)
+    check([n for n, _, _ in got] == ['rad', 'good', 'meh', 'Up and Down', 'bad', 'awful'], 'Up and Down after meh, before bad: %r' % got)
+    check(len(set(p for _, _, p in got)) == len(got), 'no two moods share a pos')
+    first = put_mood('Ecstatic', '🤩', 1)
+    check([n for n, _, _ in moods()] == ['rad', 'Ecstatic', 'good', 'meh', 'Up and Down', 'bad', 'awful'], 'a level 1 mood after rad: %r' % moods())
+
+    # Edit: name, emoji, level, pos, archived; never deletes; moments keep it.
+    m = db.execute("INSERT INTO moment (ts, kind, mood_id) VALUES (5, 'feeling', ?)", (up,)).lastrowid
+    db.execute(SQL['HUB_UPDATE_MOOD'], ('Mixed', '🙃', 2, 7, 1, up))
+    check(db.execute('SELECT name, emoji, level, pos, archived FROM mood WHERE id = ?', (up,)).fetchone() == ('Mixed', '🙃', 2, 7, 1), 'mood update')
+    check(one(db, 'SELECT mood_id FROM moment WHERE id = ?', (m,)) == up, 'an archived mood stays on its feelings')
+
+    t = db.execute(SQL['HUB_INSERT_TAG'], ('tired', '😴', 4, 0)).lastrowid
+    db.execute(SQL['HUB_UPDATE_TAG'], ('sleepy', '', 5, 1, t))
+    check(db.execute('SELECT name, emoji, pos, archived FROM feeling_tag WHERE id = ?', (t,)).fetchone() == ('sleepy', '', 5, 1), 'word insert and update')
+
+    # The re-read's fill: a mood only where there's none; words added once.
+    bare = db.execute("INSERT INTO moment (ts, kind) VALUES (6, 'feeling')").lastrowid
+    db.execute(SQL['INSERT_MOMENT_TAG'], (bare, t))
+    db.execute(SQL['HUB_FILL_MOOD'], (first, bare))
+    db.execute(SQL['HUB_FILL_MOOD'], (up, bare))
+    check(one(db, 'SELECT mood_id FROM moment WHERE id = ?', (bare,)) == first, 'fill sets a missing mood and never replaces one')
+    db.execute(SQL['HUB_FILL_MOOD'], (first, m))
+    check(one(db, 'SELECT mood_id FROM moment WHERE id = ?', (m,)) == up, 'a moment with a mood keeps it')
+    calm = db.execute(SQL['HUB_INSERT_TAG'], ('calm', '', 6, 0)).lastrowid
+    for tag in (t, calm, calm):
+        db.execute(SQL['HUB_FILL_TAG'], (bare, tag))
+    check(db.execute('SELECT tag_id FROM moment_tag WHERE moment_id = ? ORDER BY tag_id', (bare,)).fetchall() == [(t,), (calm,)], 'fill adds missing words once')
+
 def main():
     test_delete_detaches()
     test_sticky_context()
@@ -685,10 +731,11 @@ def main():
     test_v2_links_stay_chips_after_a_scan()
     test_readings()
     test_hub_note_hand_back()
+    test_hub_moods_and_words()
     print(f'{len(failures)} failures' if failures else
           f'PASS: {len(SQL)} statements from StoreSql.kt; delete detaches moments; sticky context; check-in flow defaults and uses; free-written titles; mention index; link merge; extra activities; activity categories; '
           'import dedupe (re-import, same-minute notes, native feelings); rollback on failure; '
-          'export dirty days, change counters and hashes; change reach; calendar and Toggl records by day; areas; vault cache; alias binding and rename; v2 links stay chips; tracker readings (range, running entry, idle, edits, hub keeps readings)')
+          'export dirty days, change counters and hashes; change reach; calendar and Toggl records by day; areas; vault cache; alias binding and rename; v2 links stay chips; tracker readings (range, running entry, idle, edits, hub keeps readings); hub moods and feeling words (level order, edits, fill-in)')
     sys.exit(1 if failures else 0)
 
 
