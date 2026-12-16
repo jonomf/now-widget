@@ -638,7 +638,6 @@ object WidgetRenderer {
             if (s.curHasMoments) R.drawable.slot_on else R.drawable.slot_off)
         rv.setOnClickPendingIntent(R.id.btn_note, openNote(ctx))
 
-        ClaudeLink.bind(ctx, rv, R.id.claude, room = showSince)  // not on the 1×1 tile
         val updater = if (UpdateStatus.available(ctx)) UpdateStatus.updaterIntent(ctx) else null
         rv.setViewVisibility(R.id.update_symbol, if (updater != null) View.VISIBLE else View.GONE)
         if (updater != null) {
@@ -855,7 +854,7 @@ object WidgetRenderer {
         PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
     )
 
-    /** The strips' 📝: the note on what you're doing, keyboard up. */
+    /** The strips' 📝: adds a new note on what you're doing (never changes one already there), keyboard up. */
     private fun openQuickNote(ctx: Context): PendingIntent = PendingIntent.getActivity(
         ctx, 15,
         Intent(ctx, QuickNoteActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),

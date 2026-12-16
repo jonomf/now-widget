@@ -264,7 +264,7 @@ class NoteActivity : Activity() {
             .setMessage("Delete this check-in?")
             .setNegativeButton("Cancel", null)
             .setPositiveButton("Delete") { _, _ ->
-                Store.deleteMoment(this, l.id)
+                Store.deleteMoment(this, l.id, confirmedNote = true)
                 WidgetRenderer.refresh(this)
                 reload()
                 show(moments.getOrNull(CheckInNav.openOn(moments)))
@@ -306,7 +306,7 @@ class NoteActivity : Activity() {
                     .setMessage("Delete this check-in?")
                     .setNegativeButton("Cancel", null)
                     .setPositiveButton("Delete") { _, _ ->
-                        Store.deleteMoment(this, l!!.id)
+                        Store.deleteMoment(this, l!!.id, confirmedNote = true)
                         WidgetRenderer.refresh(this)
                         dialog.dismiss()
                     }

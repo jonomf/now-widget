@@ -25,8 +25,9 @@ import java.util.Calendar
  * The expand panel's sections, top to bottom, as ordinary views (so they scroll):
  * - **Doing**: what's on (emoji, title, its category), how long and since when, the Started row
  *   (offsets, ＋5, Undo, Set time…), and the activity buttons with ＋ Write at the end.
- * - **Note**: what you're doing, in your words (the entry's note, see core/EntryNote.kt; the idle
- *   stretch's when nothing is on). Tap it to change it in the note box, keyboard up.
+ * - **Note**: what you're doing, in your words (the entry's latest note, see core/EntryNote.kt; the
+ *   idle stretch's when nothing is on). Tap the words (or Edit) to change that note; ＋ Add note
+ *   adds a new one at now.
  * - **At**: the place (highlighted), ranked places, ＋; then the context ("in …") the same way.
  * - **With**: the people on it (highlighted), ranked people, ＋.
  * - **Feeling**: the latest feeling, the mood faces (a tap saves a feeling), the top feeling tags
@@ -189,23 +190,39 @@ class PanelBody(
 
     // --- Note ---
 
-    /** The note as a tap-to-edit row: its words, or an invitation to write some. */
+    /**
+     * The latest note's words (tap them to edit that note), then ＋ Add note (a new note at now,
+     * nothing before it changed) and Edit. With no note yet, one ＋ Add note row.
+     */
     private fun note() {
         view.addView(a.label("Note"))
         val n = s.note
-        view.addView(TextView(a).apply {
-            text = n?.text ?: (if (s.cur == null) "＋ A note on now" else "＋ What is it? Add a note")
-            textSize = 15f
-            maxLines = 5
-            ellipsize = android.text.TextUtils.TruncateAt.END
-            alpha = if (n == null) 0.7f else 1f
-            minHeight = a.dp(44)
-            gravity = android.view.Gravity.CENTER_VERTICAL
-            setPadding(a.dp(12), a.dp(8), a.dp(12), a.dp(8))
-            a.setChipOn(this, false)
-            contentDescription = if (n == null) "Add a note" else "Edit the note"
-            setOnClickListener { a.startActivity(Intent(a, QuickNoteActivity::class.java)) }
+        if (n == null) {
+            view.addView(noteRow(if (s.cur == null) "＋ Add a note on now" else "＋ Add note: what is it?", 0.7f, "Add a note") {
+                a.startActivity(QuickNoteActivity.add(a))
+            }, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT))
+            return
+        }
+        view.addView(noteRow(n.text, 1f, "Edit this note") {
+            a.startActivity(QuickNoteActivity.edit(a, n.id))
         }, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT))
+        val row = wrap()
+        row.addView(a.chip("＋ Add note", false) { a.startActivity(QuickNoteActivity.add(a)) })
+        row.addView(a.chip("Edit", false) { a.startActivity(QuickNoteActivity.edit(a, n.id)) })
+    }
+
+    private fun noteRow(words: String, alphaV: Float, desc: String, onTap: () -> Unit) = TextView(a).apply {
+        text = words
+        textSize = 15f
+        maxLines = 5
+        ellipsize = android.text.TextUtils.TruncateAt.END
+        alpha = alphaV
+        minHeight = a.dp(44)
+        gravity = android.view.Gravity.CENTER_VERTICAL
+        setPadding(a.dp(12), a.dp(8), a.dp(12), a.dp(8))
+        a.setChipOn(this, false)
+        contentDescription = desc
+        setOnClickListener { onTap() }
     }
 
     // --- At and With ---
@@ -279,7 +296,7 @@ class PanelBody(
                 } else {
                     val next = PanelSections.toggle(latest.tags, t.id)
                     // The last word off a check-in with nothing else on it: it's gone, not left empty.
-                    if (PanelSections.emptyAfter(latest, next)) Store.deleteMoment(a, latest.id)
+                    if (PanelSections.emptyAfter(latest, next)) Store.deleteMoment(a, latest.id, confirmedNote = false)
                     else Store.updateMoment(a, latest, latest.ts, latest.text, latest.moodId, next)
                 }
                 changed()

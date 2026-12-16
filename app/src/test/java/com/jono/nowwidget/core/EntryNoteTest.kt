@@ -53,6 +53,55 @@ class EntryNoteTest {
     }
 
     @Test
+    fun theNoteButtonOnlyEverAddsANewNote() {
+        assertEquals(EntryNote.Save.CREATE, EntryNote.add("second coat"))
+        // Empty (or cleared) does nothing: never a delete.
+        assertEquals(EntryNote.Save.NONE, EntryNote.add(""))
+        assertEquals(EntryNote.Save.NONE, EntryNote.add("  \n "))
+    }
+
+    @Test
+    fun editingOneNoteUpdatesItAndAsksBeforeDeleting() {
+        val m = note(1, 100, 7, "painting the fence")
+        assertEquals(EntryNote.Save.UPDATE, EntryNote.edit(m, "painting the fence, second coat"))
+        assertEquals(EntryNote.Save.NONE, EntryNote.edit(m, " painting the fence\n"))
+        assertEquals(EntryNote.Save.ASK_DELETE, EntryNote.edit(m, ""))
+        assertEquals(EntryNote.Save.ASK_DELETE, EntryNote.edit(m, " \n "))
+        // Removed meanwhile: words become a new note, nothing else is touched.
+        assertEquals(EntryNote.Save.CREATE, EntryNote.edit(null, "fixing the gate"))
+        assertEquals(EntryNote.Save.NONE, EntryNote.edit(null, ""))
+    }
+
+    @Test
+    fun onlyAConfirmedDeleteRemovesANoteWithWords() {
+        assertTrue(EntryNote.guarded(MomentKind.NOTE, "painting", reading = false))
+        assertTrue(EntryNote.guarded(MomentKind.NOTE, "  imported, titled  ", reading = false))
+        assertFalse(EntryNote.guarded(MomentKind.NOTE, "  ", reading = false))
+        assertFalse(EntryNote.guarded(MomentKind.NOTE, null, reading = false))
+        assertFalse(EntryNote.guarded(MomentKind.FEELING, "tired", reading = false))
+        assertFalse(EntryNote.guarded(MomentKind.TRACKER, "note", reading = true))
+    }
+
+    @Test
+    fun earlierNotesNewestFirstNotesOnly() {
+        val ms = listOf(
+            note(1, 100, 7, "first"),
+            note(2, 300, 7, "third"),
+            note(3, 200, 7, "second"),
+            note(4, 300, 7, "third too"), // same time: the later id first
+            note(5, 150, 7, "  "),
+            Moment(6, 160, MomentKind.FEELING, "", "felt", 1L, 7),
+            Moment(7, 170, MomentKind.TRACKER, "", "reading note", null, 7, trackerId = 2L),
+            note(8, 180, 9, "other entry"),
+            note(9, 400, null, "loose"),
+            note(10, 50, null, "loose before idle"),
+        )
+        assertEquals(listOf(4L, 2L, 3L, 1L), EntryNote.earlier(ms, 7, null).map { it.id })
+        assertEquals(listOf(9L), EntryNote.earlier(ms, null, 100).map { it.id })
+        assertEquals(listOf(9L, 10L), EntryNote.earlier(ms, null, null).map { it.id })
+    }
+
+    @Test
     fun theNotesMainNotesByEntry() {
         val ms = listOf(
             DayMoment(100, MomentKind.NOTE, 1, text = "a"),

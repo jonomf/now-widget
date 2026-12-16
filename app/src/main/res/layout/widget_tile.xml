@@ -75,9 +75,6 @@
         android:layout_margin="3dp"
         android:textSize="11sp" />
 
-    <ImageView
-        android:id="@+id/claude"
-        style="@style/ClaudeLink" />
 
     <ImageView
         android:id="@+id/update_symbol"

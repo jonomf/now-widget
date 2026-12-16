@@ -68,6 +68,18 @@ class LogRulesTest {
     }
 
     @Test
+    fun aNoteMadeWhileIdleKeepsTheIdleStretch() {
+        // Turned off a moment ago, a note written while off (loose: Store counts it as held), then
+        // back to the activity before: without the note that's a "never mind" that drops the idle
+        // entry; with it, the off time stays and the activity starts now, so the note keeps its place.
+        val prev = Entry(1, 5, now - 10 * m)
+        val idle = Entry(2, IDLE, now - 20_000L)
+        assertEquals(LogRules.Tap.Replace(null), LogRules.tap(idle, false, prev, 5, now, 0))
+        assertEquals(LogRules.Tap.Start(5, now), LogRules.tap(idle, true, prev, 5, now, 0))
+        assertEquals(LogRules.Tap.Start(7, now), LogRules.tap(idle, true, prev, 7, now, 0))
+    }
+
+    @Test
     fun undoKeepsAnEntryYouMarked() {
         val withPerson = Entry(2, 6, now - 20_000L, links = setOf(9L))
         val withNewContext = Entry(2, 6, now - 20_000L, contextId = 4L)

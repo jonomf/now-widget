@@ -2,26 +2,35 @@ package com.jono.nowwidget
 
 import android.app.Activity
 import android.app.AlertDialog
+import android.content.Context
 import android.content.DialogInterface
+import android.content.Intent
 import android.os.Bundle
 import android.text.InputType
 import android.view.WindowManager
 import android.widget.EditText
 import android.widget.LinearLayout
 import android.widget.ScrollView
+import android.widget.TextView
 import android.widget.Toast
 import com.jono.nowwidget.core.DiaryDay
 import com.jono.nowwidget.core.EntryNote
 import com.jono.nowwidget.core.FreeWrite
 import com.jono.nowwidget.core.Moment
+import com.jono.nowwidget.core.MomentKind
 
 /**
- * The note on what you're doing: one tap from the widget's 📝 (one-row sizes 3 cells and wider) or
- * the panel's Note row, straight to typing. The note is the activity's description (see
- * [EntryNote]): the box opens on it with all of it selected, so typing replaces it and a tap puts
- * the cursor in to change it. Save updates that note in place (its time is kept); Clear empties the
- * box; saving it empty removes the note. `[[` suggests links. While nothing is on, it's the idle
- * stretch's note. Older notes on the entry are left alone; the 📝 check-in box still reaches them.
+ * The note box, in two modes.
+ *
+ * **Add** (the widget's 📝, the panel's ＋ Add note): the box starts empty and Save adds a new note
+ * at the time it's saved, on what's on (a loose one while nothing is). The notes already on the
+ * entry show read-only above the box, newest first with their times. Clear only clears the box;
+ * saving it empty does nothing. Nothing that was there before is ever changed or removed.
+ *
+ * **Edit** ([EXTRA_MOMENT]: the panel's note text or its Edit): the box opens on that one note.
+ * Save changes it in place (its time is kept); emptied, Save asks "Delete this note?" first.
+ *
+ * `[[` suggests links in both.
  */
 class QuickNoteActivity : Activity() {
     private lateinit var input: EditText
@@ -29,6 +38,8 @@ class QuickNoteActivity : Activity() {
     /** The entry the note is for (null: the idle stretch since [since]). Fixed when the box opens. */
     private var entryId: Long? = null
     private var since: Long = 0L
+    /** Edit mode: the note being edited. Null in add mode. */
+    private var editId: Long? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -36,7 +47,7 @@ class QuickNoteActivity : Activity() {
     }
 
     /** Tapped again while open (it's singleTask): start over on what's on now. */
-    override fun onNewIntent(intent: android.content.Intent) {
+    override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
         if (::dialog.isInitialized) {
@@ -54,30 +65,41 @@ class QuickNoteActivity : Activity() {
 
     private fun open(s: Bundle?) {
         val now = System.currentTimeMillis()
+        editId = intent.getLongExtra(EXTRA_MOMENT, -1L).takeIf { it >= 0 }
+        val editing = editId?.let { id -> Store.momentById(this, id) }
+        if (editId != null && editing == null) {
+            // Gone meanwhile (deleted in the timeline or on the PC): add a new one instead.
+            editId = null
+        }
         val cur = Store.current(this)
-        entryId = if (s != null && s.containsKey(KEY_ENTRY)) s.getLong(KEY_ENTRY).takeIf { it >= 0 } else cur?.id
+        entryId = when {
+            s != null && s.containsKey(KEY_ENTRY) -> s.getLong(KEY_ENTRY).takeIf { it >= 0 }
+            editing != null -> editing.entryId
+            else -> cur?.id
+        }
         since = Store.idleSince(this) ?: DiaryDay.start(now)
         val entry = entryId?.let { id -> if (id == cur?.id) cur else Store.entryById(this, id) }
         val act = entry?.let { e -> Store.allActs(this).firstOrNull { it.id == e.activityId } }
-        val main = mainNow()
 
         input = EditText(this).apply {
-            hint = "What is it? Type or tap the mic"
+            hint = if (editing != null) "The note" else "What is it? Type or tap the mic"
             inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_MULTI_LINE or
                 InputType.TYPE_TEXT_FLAG_CAP_SENTENCES
             minLines = 1
             maxLines = 6
-            setText(s?.getString(KEY_TEXT) ?: main?.text ?: "")
+            setText(s?.getString(KEY_TEXT) ?: editing?.text ?: "")
         }
         val rows = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         NoteLinkAssist(this, input, rows)
         val box = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(dp(20), dp(8), dp(20), 0)
+            if (editing == null) addEarlier(this, now)
             addView(input)
             addView(ScrollView(this@QuickNoteActivity).apply { addView(rows) })
         }
-        val title = if (act == null) "📝 Note · nothing on" else "📝 " + act.emoji + " " + FreeWrite.name(entry?.title, act)
+        val what = if (act == null) "nothing on" else act.emoji + " " + FreeWrite.name(entry?.title, act)
+        val title = if (editing != null) "📝 Edit note · " + Fmt.time(this, editing.ts) else if (act == null) "📝 New note · nothing on" else "📝 $what"
         dialog = AlertDialog.Builder(this)
             .setTitle(title)
             .setView(box)
@@ -91,14 +113,43 @@ class QuickNoteActivity : Activity() {
         )
         dialog.show()
         dialog.getButton(DialogInterface.BUTTON_POSITIVE).setOnClickListener { save() }
-        // Clear empties the box and stays open: type the new words (Replace), or Save to remove the note.
+        // Clear only empties the box and stays open.
         dialog.getButton(DialogInterface.BUTTON_NEUTRAL).setOnClickListener {
             input.setText("")
             input.requestFocus()
         }
         input.requestFocus()
-        // All of it selected: typing replaces it, a tap puts the cursor in to change it.
-        if (s == null) input.setSelection(0, input.text.length) else input.setSelection(input.text.length)
+        input.setSelection(input.text.length)
+    }
+
+    /** The notes already on the entry (or the idle stretch), newest first, read-only, above the box. */
+    private fun addEarlier(box: LinearLayout, now: Long) {
+        val id = entryId
+        val ms = if (id != null) Store.momentsOf(this, id) else Store.moments(this, since, now + 1)
+        val earlier = EntryNote.earlier(ms, id, since)
+        if (earlier.isEmpty()) return
+        val shown = earlier.take(MAX_EARLIER)
+        val list = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        shown.forEach { m ->
+            list.addView(TextView(this).apply {
+                text = Fmt.time(this@QuickNoteActivity, m.ts) + "  " + m.text.trim()
+                textSize = 13f
+                alpha = 0.75f
+                maxLines = 3
+                ellipsize = android.text.TextUtils.TruncateAt.END
+                setPadding(0, dp(2), 0, dp(2))
+            })
+        }
+        if (earlier.size > shown.size) list.addView(TextView(this).apply {
+            text = "+" + (earlier.size - shown.size) + " earlier (in the timeline)"
+            textSize = 12f
+            alpha = 0.6f
+        })
+        // Keep the box itself on screen above the keyboard: a long list scrolls in ~4 lines.
+        val tall = shown.size > 3 || shown.any { it.text.length > 80 }
+        box.addView(ScrollView(this).apply { addView(list) }, LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.MATCH_PARENT, if (tall) dp(96) else LinearLayout.LayoutParams.WRAP_CONTENT,
+        ).apply { bottomMargin = dp(6) })
     }
 
     override fun onSaveInstanceState(outState: Bundle) {
@@ -116,38 +167,64 @@ class QuickNoteActivity : Activity() {
         super.onDestroy()
     }
 
-    /** The note as it is now (read again: the hub or the timeline may have changed it meanwhile). */
-    private fun mainNow(): Moment? {
-        val id = entryId
-        return if (id != null) Store.mainNote(this, id) else Store.idleNote(this, since, System.currentTimeMillis())
+    private fun save() {
+        val text = EntryNote.clean(input.text.toString())
+        val id = editId
+        if (id == null) {
+            if (EntryNote.add(text) == EntryNote.Save.CREATE) addNew(text)
+            done()
+            return
+        }
+        // Read again: the hub or the timeline may have changed or removed it meanwhile.
+        val note = Store.momentById(this, id)?.takeIf { it.kind != MomentKind.TRACKER }
+        when (EntryNote.edit(note, text)) {
+            EntryNote.Save.CREATE -> {
+                addNew(text)
+                Toast.makeText(this, "That note was removed meanwhile, so this is a new one", Toast.LENGTH_LONG).show()
+            }
+            EntryNote.Save.UPDATE -> Store.updateMoment(this, note!!, note.ts, text, note.moodId, note.tags)
+            EntryNote.Save.ASK_DELETE -> {
+                AlertDialog.Builder(this)
+                    .setMessage("Delete this note?")
+                    .setNegativeButton("Cancel", null)
+                    .setPositiveButton("Delete") { _, _ ->
+                        if (Store.deleteMoment(this, id, confirmedNote = true)) {
+                            Toast.makeText(this, "Note deleted", Toast.LENGTH_SHORT).show()
+                        }
+                        done()
+                    }
+                    .show()
+                return
+            }
+            else -> {}
+        }
+        done()
     }
 
-    private fun save() {
-        // The entry went away while the box was open (deleted in the timeline, or from the PC): the
-        // words become a new note on what's on now, and no other note is changed or removed.
+    /** A new note at now, on the entry the box was opened for; if that went away, on what's on now. */
+    private fun addNew(text: String) {
         val id = entryId
         val gone = id != null && Store.entryById(this, id) == null
-        if (gone) entryId = Store.current(this)?.id
-        val text = EntryNote.clean(input.text.toString())
-        val main = if (gone) null else mainNow()
-        when (EntryNote.save(main, text, entryGone = gone)) {
-            EntryNote.Save.CREATE -> {
-                Store.addMoment(this, System.currentTimeMillis(), "", text, null, emptyList(), entryId)
-                if (gone) Toast.makeText(this, "That activity was removed, so the note went on what's on now", Toast.LENGTH_LONG).show()
-            }
-            EntryNote.Save.UPDATE -> Store.updateMoment(this, main!!, main.ts, text, null, emptyList())
-            EntryNote.Save.DELETE -> {
-                Store.deleteMoment(this, main!!.id)
-                Toast.makeText(this, "Note removed", Toast.LENGTH_SHORT).show()
-            }
-            EntryNote.Save.NONE -> {}
-        }
+        val on = if (gone) Store.current(this)?.id else id
+        Store.addMoment(this, System.currentTimeMillis(), "", text, null, emptyList(), on)
+        if (gone) Toast.makeText(this, "That activity was removed, so the note went on what's on now", Toast.LENGTH_LONG).show()
+    }
+
+    private fun done() {
         WidgetRenderer.refresh(this)
         dialog.dismiss()
     }
 
     companion object {
+        /** Edit this one note (moment id). Without it the box adds a new note. */
+        const val EXTRA_MOMENT = "moment"
         private const val KEY_ENTRY = "entry"
         private const val KEY_TEXT = "text"
+        private const val MAX_EARLIER = 6
+
+        fun add(ctx: Context): Intent = Intent(ctx, QuickNoteActivity::class.java)
+
+        fun edit(ctx: Context, momentId: Long): Intent =
+            Intent(ctx, QuickNoteActivity::class.java).putExtra(EXTRA_MOMENT, momentId)
     }
 }

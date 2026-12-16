@@ -253,7 +253,7 @@ class MainActivity : Activity() {
         })
 
         ClaudeLink.addTopButton(this, col)
-        ClaudeLink.addSection(this, col) { WidgetRenderer.refresh(this) }
+        ClaudeLink.addSection(this, col)
 
         setContentView(ScrollView(this).apply { addView(col) })
         askForNotifications()

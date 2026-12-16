@@ -17,6 +17,7 @@ import android.widget.ScrollView
 import android.widget.Spinner
 import android.widget.TextView
 import android.widget.Toast
+import com.jono.nowwidget.core.EntryNote
 import com.jono.nowwidget.core.AreaSpan
 import com.jono.nowwidget.core.PlannedEvent
 import com.jono.nowwidget.core.PlannedVsActual
@@ -571,17 +572,28 @@ class TimelineActivity : Activity() {
             .setPositiveButton("Save") { _, _ ->
                 if (form.hasContent() || m.title.isNotBlank()) {
                     Store.updateMoment(this, m, ts, form.text.text.toString().trim(), form.moodId, form.tags)
+                    changed()
+                } else if (EntryNote.guarded(m.kind, m.text, m.trackerId != null)) {
+                    // A note emptied: only gone after he says so.
+                    AlertDialog.Builder(this)
+                        .setMessage("Delete this note?")
+                        .setNegativeButton("Cancel", null)
+                        .setPositiveButton("Delete") { _, _ ->
+                            Store.deleteMoment(this, m.id, confirmedNote = true)
+                            changed()
+                        }
+                        .show()
                 } else {
-                    Store.deleteMoment(this, m.id)
+                    Store.deleteMoment(this, m.id, confirmedNote = false)
+                    changed()
                 }
-                changed()
             }
             .setNeutralButton("Delete") { _, _ ->
                 AlertDialog.Builder(this)
                     .setMessage("Delete this?")
                     .setNegativeButton("Cancel", null)
                     .setPositiveButton("Delete") { _, _ ->
-                        Store.deleteMoment(this, m.id)
+                        Store.deleteMoment(this, m.id, confirmedNote = true)
                         changed()
                     }
                     .show()
@@ -631,7 +643,7 @@ class TimelineActivity : Activity() {
                     .setMessage("Delete this?")
                     .setNegativeButton("Cancel", null)
                     .setPositiveButton("Delete") { _, _ ->
-                        Store.deleteMoment(this, m.id)
+                        Store.deleteMoment(this, m.id, confirmedNote = true)
                         changed()
                     }
                     .show()

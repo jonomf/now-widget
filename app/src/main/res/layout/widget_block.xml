@@ -38,9 +38,6 @@
                     android:layout_width="0dp"
                     android:layout_weight="1" />
 
-                <ImageView
-                    android:id="@+id/claude"
-                    style="@style/ClaudeLink" />
 
                 <ImageView
                     android:id="@+id/update_symbol"

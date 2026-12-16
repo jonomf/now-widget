@@ -1,11 +1,12 @@
 package com.jono.nowwidget.core
 
 /**
- * An entry's note is its description ("painting the fence"): one main note per entry, the latest
- * plain note on it (kind note: no mood, no feeling words, not a reading, no title). Editing it
- * changes that moment in place, keeping its time; saving it empty deletes it. Older extra notes
- * on the entry stay as they are. While nothing is on, the idle stretch's latest loose note is the
- * one. No Android in here.
+ * An entry's note is its description ("painting the fence"): the main note is the latest plain note
+ * on it (kind note: no mood, no feeling words, not a reading, no title); earlier ones stay as timed
+ * notes. The widget's 📝 always adds a new note at the time it's saved ([add]); a note changes only
+ * when it's opened directly for editing ([edit]), and goes away only when he empties it and
+ * confirms. Nothing else ever removes a note with words ([guarded]). While nothing is on, the idle
+ * stretch's latest loose note is the one. No Android in here.
  */
 object EntryNote {
 
@@ -23,7 +24,41 @@ object EntryNote {
             .filter { m -> if (entryId != null) m.entryId == entryId else m.entryId == null && (since == null || m.ts >= since) }
             .maxWithOrNull(compareBy<Moment>({ it.ts }, { it.id }))
 
-    enum class Save { NONE, CREATE, UPDATE, DELETE }
+    enum class Save { NONE, CREATE, UPDATE, DELETE, ASK_DELETE }
+
+    /** The 📝 box (add mode): words make a new note; an empty box does nothing, never deletes. */
+    fun add(text: String): Save = if (clean(text).isEmpty()) Save.NONE else Save.CREATE
+
+    /**
+     * Saving the box opened on one note to edit it ([note] as it is now, read again; null when it
+     * was removed meanwhile): changed words update it in place (same time); emptied, it asks before
+     * deleting; when it's gone, words make a new note and nothing is removed.
+     */
+    fun edit(note: Moment?, text: String): Save {
+        val t = clean(text)
+        return when {
+            note == null -> if (t.isEmpty()) Save.NONE else Save.CREATE
+            t.isEmpty() -> Save.ASK_DELETE
+            t == clean(note.text) -> Save.NONE
+            else -> Save.UPDATE
+        }
+    }
+
+    /**
+     * A note with words, which nothing but his own confirmed delete may remove (kind, text, whether
+     * it's a tracker reading). Feelings, readings and empty notes aren't guarded this way.
+     */
+    fun guarded(kind: String, text: String?, reading: Boolean): Boolean =
+        kind == MomentKind.NOTE && !reading && clean(text ?: "").isNotEmpty()
+
+    /**
+     * The notes already there, shown above the 📝 box: notes with words on entry [entryId] (when idle,
+     * null: the loose ones at or after [since]), newest first. Feelings and readings aren't listed.
+     */
+    fun earlier(moments: List<Moment>, entryId: Long?, since: Long?): List<Moment> =
+        moments.filter { guarded(it.kind, it.text, it.trackerId != null) }
+            .filter { m -> if (entryId != null) m.entryId == entryId else m.entryId == null && (since == null || m.ts >= since) }
+            .sortedWith(compareByDescending<Moment> { it.ts }.thenByDescending { it.id })
 
     /**
      * What saving [text] does to the main note [main] (as it is now, read again at save time):

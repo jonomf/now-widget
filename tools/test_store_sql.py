@@ -2,7 +2,11 @@
 """Runs the Store's own SQL (core/StoreSql.kt, read straight out of the Kotlin) against a
 database made by core/Schema.kt (the current version), to check the behaviours that could lose or duplicate data:
 
-- deleting an entry detaches its notes and feelings instead of deleting them;
+- deleting an entry never deletes its notes, feelings or readings: they go on the entry that now
+  covers their time (loose while idle), on every path that drops an entry (undo, a mistaken switch
+  and its replacement, the timeline, the recap's fill and undo, a deletion from the hub);
+- a note on the latest entry, or a loose one made in its time (while idle), keeps it from being
+  undone as a mistake;
 - context is sticky: a new entry picks up the last non-idle entry's context, across idle gaps;
 - Daylio import dedupe: re-importing adds nothing, a second check-in in the same minute and mood
   with a different note is kept, and a feeling logged in Now that was exported and imported
@@ -60,6 +64,28 @@ def one(db, sql, args=()):
 
 # --- Deleting an entry ---
 
+def delete_entry(db, eid):
+    """Store.deleteEntry, statement for statement."""
+    db.execute('BEGIN')
+    for k in ('DELETE_ENTRY_LINKS', 'DELETE_ENTRY_EXTRAS', 'DELETE_ENTRY', 'REATTACH_MOMENTS'):
+        db.execute(SQL[k], (eid,))
+    db.execute('COMMIT')
+
+
+GRACE = 60_000
+
+
+def tap_drops_latest(db, latest_id, latest_start, now):
+    """The part of LogRules.tap that decides whether the latest entry may be dropped as a mistake:
+    within a minute and nothing held (Store passes LATEST_HOLDS_MOMENTS as latestHasMoments)."""
+    held = db.execute(SQL['LATEST_HOLDS_MOMENTS'], (latest_id, latest_start)).fetchone() is not None
+    return now - latest_start < GRACE and not held
+
+
+def moments(db):
+    return db.execute('SELECT id, ts, text, entry_id FROM moment ORDER BY id').fetchall()
+
+
 def test_delete_detaches():
     db = fresh_v2()
     db.execute("INSERT INTO link (id, title, kind) VALUES (1, 'Sam', 'person')")
@@ -68,18 +94,93 @@ def test_delete_detaches():
     db.execute("INSERT INTO moment (id, ts, kind, text, mood_id, entry_id) VALUES (5, 1500, 'feeling', 'tired', 2, 10)")
     db.execute("INSERT INTO moment (id, ts, kind, text, entry_id) VALUES (6, 1600, 'note', 'a note', 10)")
     db.execute('INSERT INTO moment_tag (moment_id, tag_id) VALUES (5, 3)')
-    db.execute('BEGIN')
-    for k in ('DETACH_MOMENTS', 'DELETE_ENTRY_LINKS', 'DELETE_ENTRY'):
-        db.execute(SQL[k], (10,))
-    db.execute('COMMIT')
+    check(db.execute(SQL['MOMENT_TIMES_OF_ENTRY'], (10,)).fetchall() == [(1500,), (1600,)], 'times of its moments')
+    delete_entry(db, 10)
     check(one(db, 'SELECT COUNT(*) FROM entry') == 0, 'entry deleted')
     check(one(db, 'SELECT COUNT(*) FROM entry_link') == 0, 'its links deleted')
-    check(db.execute('SELECT id, ts, text, entry_id FROM moment ORDER BY id').fetchall() ==
-          [(5, 1500, 'tired', None), (6, 1600, 'a note', None)], 'moments kept, detached, unchanged')
+    check(moments(db) == [(5, 1500, 'tired', None), (6, 1600, 'a note', None)], 'moments kept, loose (nothing covers them), unchanged')
     check(one(db, 'SELECT COUNT(*) FROM moment_tag') == 1, 'moment tags kept')
 
 
-# --- Sticky context ---
+def test_moments_follow_the_covering_entry():
+    # A 100 (act 1), B 200 (act 2), idle 300, C 400 (act 3). Notes on B at 250, on C at 450 and one
+    # on C timed before C started (start moved later) at 350; another entry's note stays put.
+    db = fresh_v2()
+    db.execute('INSERT INTO entry (id, activity_id, start_ms) VALUES (1, 1, 100), (2, 2, 200), (3, 0, 300), (4, 3, 400)')
+    db.execute("INSERT INTO moment (id, ts, kind, text, entry_id) VALUES (11, 150, 'note', 'on A', 1), "
+               "(12, 250, 'note', 'on B', 2), (13, 350, 'note', 'early on C', 4), (14, 450, 'note', 'on C', 4)")
+    db.execute("INSERT INTO moment (id, ts, kind, text, entry_id, tracker_id, value) VALUES (15, 260, 'tracker', '', 2, 7, 'yes')")
+    # Timeline delete of B: A covers B's time now, so B's note and reading go on A.
+    delete_entry(db, 2)
+    check(moments(db) == [(11, 150, 'on A', 1), (12, 250, 'on B', 1), (13, 350, 'early on C', 4), (14, 450, 'on C', 4), (15, 260, '', 1)],
+          "B's note and reading moved to A, which covers their time now: %r" % moments(db))
+    # Delete C: 450 is after C's start, covered by idle (300) once C is gone -> loose; 350 is idle's time too.
+    delete_entry(db, 4)
+    check(moments(db)[2:4] == [(13, 350, 'early on C', None), (14, 450, 'on C', None)], 'idle covers it: loose, never gone: %r' % moments(db))
+    check(one(db, 'SELECT COUNT(*) FROM moment') == 5, 'every moment is still there')
+    # Deleting the idle entry: loose moments aren't on it, so they stay loose (nothing else is touched).
+    delete_entry(db, 3)
+    check(one(db, 'SELECT COUNT(*) FROM moment WHERE entry_id IS NULL') == 2, 'loose ones stay loose')
+
+
+def test_nevermind_switch_keeps_notes():
+    # 1. A note on a fresh entry: the entry isn't a mistake, so a quick switch keeps it.
+    db = fresh_v2()
+    db.execute('INSERT INTO entry (id, activity_id, start_ms) VALUES (1, 1, 0), (2, 2, 100000)')
+    check(tap_drops_latest(db, 2, 100000, 120000), 'no note: a quick switch is a mistake to replace')
+    db.execute("INSERT INTO moment (id, ts, kind, text, entry_id) VALUES (9, 110000, 'note', 'started the fence', 2)")
+    check(not tap_drops_latest(db, 2, 100000, 120000), 'a note on it: never replaced or undone')
+    # 2. Turned off, a note made while idle (loose), then an activity within the minute: the idle
+    #    entry holds that note, so it isn't dropped (which would have hidden the note in the entry before).
+    db = fresh_v2()
+    db.execute('INSERT INTO entry (id, activity_id, start_ms) VALUES (1, 1, 0), (2, 0, 100000)')
+    db.execute("INSERT INTO moment (id, ts, kind, text, entry_id) VALUES (9, 50000, 'note', 'older, on A', 1)")
+    check(tap_drops_latest(db, 2, 100000, 130000), 'idle with nothing in it: a quick tap may drop it')
+    db.execute("INSERT INTO moment (id, ts, kind, text, entry_id) VALUES (10, 110000, 'note', 'idle note', NULL)")
+    check(not tap_drops_latest(db, 2, 100000, 130000), "a loose note in the idle stretch's time keeps it")
+    # A loose note from before the latest entry doesn't count.
+    db = fresh_v2()
+    db.execute('INSERT INTO entry (id, activity_id, start_ms) VALUES (1, 0, 0), (2, 2, 100000)')
+    db.execute("INSERT INTO moment (id, ts, kind, text, entry_id) VALUES (10, 50000, 'note', 'before', NULL)")
+    check(tap_drops_latest(db, 2, 100000, 130000), 'an older loose note is not on the latest entry')
+    # 3. Even if a mistake with something on it were replaced (Store.tap's Replace: the replacement goes
+    #    in first, then the mistake is deleted), what was on it lands on the replacement.
+    db = fresh_v2()
+    db.execute('INSERT INTO entry (id, activity_id, start_ms) VALUES (1, 1, 0), (2, 2, 100000)')
+    db.execute("INSERT INTO moment (id, ts, kind, text, entry_id) VALUES (9, 110000, 'note', 'n', 2)")
+    db.execute('INSERT INTO entry (id, activity_id, start_ms) VALUES (3, 3, 100000)')
+    delete_entry(db, 2)
+    check(moments(db) == [(9, 110000, 'n', 3)], 'the replacement (same start, later id) takes the note: %r' % moments(db))
+    # 4. Replace back to the entry before ("keep going"): the mistake goes, the one before covers its time.
+    db = fresh_v2()
+    db.execute('INSERT INTO entry (id, activity_id, start_ms) VALUES (1, 1, 0), (2, 2, 100000)')
+    db.execute("INSERT INTO moment (id, ts, kind, text, entry_id) VALUES (9, 110000, 'note', 'n', 2)")
+    delete_entry(db, 2)
+    check(moments(db) == [(9, 110000, 'n', 1)], 'back to the one before: it carries the note: %r' % moments(db))
+
+
+def test_recap_fill_and_undo_keep_moments():
+    # Recap fill of a gap: idle 100 (changed to an activity), idle 200 (deleted inside the fill),
+    # a loose note at 250 and a feeling at 150; then the undo removes the added entry.
+    db = fresh_v2()
+    db.execute('INSERT INTO entry (id, activity_id, start_ms) VALUES (1, 1, 0), (2, 0, 100), (3, 0, 200), (4, 1, 400)')
+    db.execute("INSERT INTO moment (id, ts, kind, text, entry_id) VALUES (8, 150, 'feeling', 'ok', NULL), (9, 250, 'note', 'loose', NULL)")
+    delete_entry(db, 3)
+    db.execute('INSERT INTO entry (id, activity_id, start_ms) VALUES (5, 2, 200)')
+    db.execute("INSERT INTO moment (id, ts, kind, text, entry_id) VALUES (10, 260, 'note', 'on the fill', 5)")
+    delete_entry(db, 5)  # the undo
+    check(one(db, 'SELECT COUNT(*) FROM moment') == 3, 'fill and undo keep every moment')
+    check(one(db, 'SELECT entry_id FROM moment WHERE id = 10') is None, "a note on the undone fill goes loose (idle 100 covers it)")
+
+
+def test_hub_deletion_keeps_moments():
+    # The PC deleted an entry; the phone's notes on it stay (Store.hubDeleteEntry -> deleteEntry).
+    db = fresh_v2()
+    db.execute('INSERT INTO entry (id, activity_id, start_ms) VALUES (1, 1, 0), (2, 2, 100)')
+    db.execute("INSERT INTO moment (id, ts, kind, text, entry_id) VALUES (9, 150, 'note', 'from the phone', 2)")
+    delete_entry(db, 2)
+    check(moments(db) == [(9, 150, 'from the phone', 1)], 'kept, on the entry that covers it now')
+
 
 def test_sticky_context():
     db = fresh_v2()
@@ -208,10 +309,7 @@ def test_extras():
     db.execute(SQL['EXTRA_REMOVE'], (1, 4))
     check(sorted(db.execute(SQL['EXTRAS_FOR'] + '(1)').fetchall()) == [(1, 2)], 'one extra removed')
     # Deleting an entry takes its extras; another entry's stay.
-    db.execute('BEGIN')
-    for k in ('DETACH_MOMENTS', 'DELETE_ENTRY_LINKS', 'DELETE_ENTRY_EXTRAS', 'DELETE_ENTRY'):
-        db.execute(SQL[k], (1,))
-    db.execute('COMMIT')
+    delete_entry(db, 1)
     check(db.execute('SELECT entry_id, activity_id FROM entry_activity').fetchall() == [(2, 2)], 'extras go with their entry')
 
 
@@ -750,6 +848,10 @@ def test_hub_restore_rows():
 
 def main():
     test_delete_detaches()
+    test_moments_follow_the_covering_entry()
+    test_nevermind_switch_keeps_notes()
+    test_recap_fill_and_undo_keep_moments()
+    test_hub_deletion_keeps_moments()
     test_sticky_context()
     test_flow_defaults_and_uses()
     test_titles()
@@ -771,7 +873,7 @@ def main():
     test_hub_moods_and_words()
     test_hub_restore_rows()
     print(f'{len(failures)} failures' if failures else
-          f'PASS: {len(SQL)} statements from StoreSql.kt; delete detaches moments; sticky context; check-in flow defaults and uses; free-written titles; mention index; link merge; extra activities; activity categories; '
+          f'PASS: {len(SQL)} statements from StoreSql.kt; deleting an entry never deletes a moment (reattached by time on every path); a note keeps an entry from a nevermind undo; sticky context; check-in flow defaults and uses; free-written titles; mention index; link merge; extra activities; activity categories; '
           'import dedupe (re-import, same-minute notes, native feelings); rollback on failure; '
           'export dirty days, change counters and hashes; change reach; calendar and Toggl records by day; areas; vault cache; alias binding and rename; v2 links stay chips; tracker readings (range, running entry, idle, edits, hub keeps readings); hub moods and feeling words (level order, edits, fill-in); hub restore rows and next ids')
     sys.exit(1 if failures else 0)

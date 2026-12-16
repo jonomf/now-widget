@@ -608,7 +608,9 @@ object Store {
         val cur = latest(ctx)
         val action = LogRules.tap(
             latest = cur,
-            latestHasMoments = cur != null && hasMoments(ctx, cur.id),
+            // A note (or feeling, or reading) on it, or a loose one made in its time (while idle),
+            // means it was no mistake: it's never undone or replaced, so the note keeps its place.
+            latestHasMoments = cur != null && latestHoldsMoments(ctx, cur),
             before = cur?.let { before(ctx, it) },
             activityId = activityId,
             now = now,
@@ -632,17 +634,19 @@ object Store {
             }
             is LogRules.Tap.Replace -> if (cur == null) null else {
                 // One transaction: the mistake goes, and its replacement keeps its people,
-                // place and context.
+                // place and context. The replacement goes in first, so anything that was on the
+                // mistake (nothing, by the rules, but never lost) lands on it.
                 tx(ctx) {
-                    deleteEntry(ctx, cur.id)
                     val at = action.startAt
-                    if (at != null) {
+                    val id = if (at != null) {
                         val id = insert(ctx, activityId, at, cur.contextId)
                         writeLinks(ctx, id, cur.links)
                         // Its extras stay with it too (the new primary isn't one of them).
                         writeExtras(ctx, id, cur.extras - activityId)
-                        id.takeIf { activityId != IDLE }
+                        id
                     } else null
+                    deleteEntry(ctx, cur.id)
+                    id?.takeIf { activityId != IDLE }
                 }
             }
         }
@@ -1164,15 +1168,28 @@ object Store {
         }
     }
 
-    /** Its notes and feelings stay, as moments of their own at the same time. */
+    /**
+     * Deletes the entry only, never what's on it: its notes, feelings and readings keep their time
+     * and words and go on the entry that now covers that time (or become loose while idle). Every
+     * path that drops an entry (undo, a mistaken switch, the timeline, the recap's fill and undo, a
+     * deletion from the hub) comes through here; only [deleteMoment] removes a moment.
+     */
     fun deleteEntry(ctx: Context, id: Long) {
         tx(ctx) { d ->
             val old = startOf(ctx, id)
-            d.execSQL(StoreSql.DETACH_MOMENTS, arrayOf<Any>(id))
+            val times = d.rawQuery(StoreSql.MOMENT_TIMES_OF_ENTRY, args(id)).use { c ->
+                val out = ArrayList<Long>()
+                while (c.moveToNext()) out.add(c.getLong(0))
+                out
+            }
             d.execSQL(StoreSql.DELETE_ENTRY_LINKS, arrayOf<Any>(id))
             d.execSQL(StoreSql.DELETE_ENTRY_EXTRAS, arrayOf<Any>(id))
             d.execSQL(StoreSql.DELETE_ENTRY, arrayOf<Any>(id))
+            d.execSQL(StoreSql.REATTACH_MOMENTS, arrayOf<Any>(id))
             if (old != null) dirtyAround(ctx, old)
+            // Each moved moment's day too (one before the entry's start can be on an earlier day).
+            times.map { DiaryDay.start(it) }.distinct().forEach { markDay(d, it) }
+            if (times.isNotEmpty()) exportersChanged(ctx)
         }
     }
 
@@ -1269,6 +1286,10 @@ object Store {
     fun hasMoments(ctx: Context, entryId: Long): Boolean =
         db(ctx).rawQuery("SELECT 1 FROM moment WHERE entry_id = ? LIMIT 1", args(entryId)).use { it.moveToFirst() }
 
+    /** A moment on the latest entry, or a loose one made since it started (an idle stretch's note). */
+    private fun latestHoldsMoments(ctx: Context, latest: Entry): Boolean =
+        db(ctx).rawQuery(StoreSql.LATEST_HOLDS_MOMENTS, args(latest.id, latest.start)).use { it.moveToFirst() }
+
     private const val MOMENT_COLS = "id, ts, kind, title, text, mood_id, entry_id, tracker_id, value, amount"
 
     private fun readMoments(ctx: Context, where: String, a: Array<String>): List<Moment> {
@@ -1300,6 +1321,8 @@ object Store {
     /** Moments in [from, to), oldest first. */
     fun moments(ctx: Context, from: Long, to: Long): List<Moment> =
         readMoments(ctx, "ts >= ? AND ts < ?", args(from, to))
+
+    fun momentById(ctx: Context, id: Long): Moment? = readMoments(ctx, "id = ?", args(id)).firstOrNull()
 
     fun momentsOf(ctx: Context, entryId: Long): List<Moment> =
         readMoments(ctx, "entry_id = ?", args(entryId))
@@ -1370,17 +1393,22 @@ object Store {
     fun momentExists(ctx: Context, id: Long): Boolean =
         db(ctx).rawQuery("SELECT 1 FROM moment WHERE id = ?", args(id)).use { it.moveToFirst() }
 
-    fun deleteMoment(ctx: Context, id: Long) {
-        tx(ctx) { d ->
-            d.rawQuery("SELECT ts, kind FROM moment WHERE id = ?", args(id)).use { c ->
-                if (c.moveToFirst()) {
-                    if (c.getString(1) == MomentKind.TRACKER) dirtyReading(ctx, c.getLong(0)) else dirtyDay(ctx, c.getLong(0))
-                }
-            }
-            d.delete("moment_tag", "moment_id=?", args(id))
-            d.delete("moment_ref", "moment_id=?", args(id))
-            d.delete("moment", "id=?", args(id))
-        }
+    /**
+     * The only way a moment is removed. A note with words is removed only when [confirmedNote]: the
+     * user deleted that very note himself (a confirm in the note box or the timeline, or a deletion
+     * he made on the PC). Anything else asking to remove one is refused, so no side effect can ever
+     * destroy a note. Returns whether it was removed.
+     */
+    fun deleteMoment(ctx: Context, id: Long, confirmedNote: Boolean): Boolean = tx(ctx) { d ->
+        val row = d.rawQuery("SELECT ts, kind, text, tracker_id FROM moment WHERE id = ?", args(id)).use { c ->
+            if (c.moveToFirst()) Triple(c.getLong(0), c.getString(1), EntryNote.guarded(c.getString(1), c.getString(2), !c.isNull(3))) else null
+        } ?: return@tx false
+        if (row.third && !confirmedNote) return@tx false
+        if (row.second == MomentKind.TRACKER) dirtyReading(ctx, row.first) else dirtyDay(ctx, row.first)
+        d.delete("moment_tag", "moment_id=?", args(id))
+        d.delete("moment_ref", "moment_id=?", args(id))
+        d.delete("moment", "id=?", args(id))
+        true
     }
 
     // --- Trackers (the rules are in core/Trackers.kt) ---
@@ -2433,7 +2461,8 @@ object Store {
 
     fun hubDeleteMoment(ctx: Context, id: Long) {
         val there = db(ctx).rawQuery("SELECT 1 FROM moment WHERE id = ?", args(id)).use { it.moveToFirst() }
-        if (there) deleteMoment(ctx, id)
+        // His own deletion, made on the PC.
+        if (there) deleteMoment(ctx, id, confirmedNote = true)
     }
 
     /**

@@ -810,9 +810,8 @@ class RecapActivity : Activity() {
                         is UndoOp.ReAdd -> Store.entriesStarting(this, op.old.start, op.old.start + 1).isEmpty().also { free ->
                             if (free) Store.addEntry(this, op.old.activityId, op.old.start, op.old.links, op.old.contextId, op.old.title, op.old.extras)
                         }
-                        is UndoOp.RemoveMoment -> Store.momentExists(this, op.momentId).also { there ->
-                            if (there) Store.deleteMoment(this, op.momentId)
-                        }
+                        // Only what the recap itself saved (a reading, a mood); a note is never removed here.
+                        is UndoOp.RemoveMoment -> Store.deleteMoment(this, op.momentId, confirmedNote = false)
                     }
                     if (!done) skipped++
                 }

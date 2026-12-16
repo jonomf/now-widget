@@ -9,8 +9,19 @@ package com.jono.nowwidget.core
  */
 object StoreSql {
     // BEGIN STORE_SQL
-    /** Deleting an entry keeps its notes and feelings: they become moments of their own. */
-    const val DETACH_MOMENTS = "UPDATE moment SET entry_id = NULL WHERE entry_id = ?"
+    /**
+     * Deleting an entry never deletes its notes, feelings or readings. Run after DELETE_ENTRY: each
+     * of its moments goes on the entry that now covers its time (the latest one starting at or
+     * before it), or becomes loose when that's idle or there's none (gone entry id).
+     */
+    const val REATTACH_MOMENTS = "UPDATE moment SET entry_id = (SELECT CASE WHEN e.activity_id = 0 THEN NULL ELSE e.id END FROM entry e WHERE e.start_ms <= moment.ts ORDER BY e.start_ms DESC, e.id DESC LIMIT 1) WHERE entry_id = ?"
+    /** The times of an entry's moments, to mark their days before they move (entry id). */
+    const val MOMENT_TIMES_OF_ENTRY = "SELECT ts FROM moment WHERE entry_id = ?"
+    /**
+     * Whether the latest entry holds anything you wrote or logged: a moment on it, or a loose one in
+     * its time (a note made while idle). Such an entry is never a mistake to undo (entry id, its start).
+     */
+    const val LATEST_HOLDS_MOMENTS = "SELECT 1 FROM moment WHERE entry_id = ? OR (entry_id IS NULL AND ts >= ?) LIMIT 1"
     const val DELETE_ENTRY_LINKS = "DELETE FROM entry_link WHERE entry_id = ?"
     const val DELETE_ENTRY = "DELETE FROM entry WHERE id = ?"
 
