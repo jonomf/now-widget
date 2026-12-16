@@ -841,7 +841,11 @@ object HubSync {
         // again rather than arriving without them.
         val feel = HubMerge.momentRefs(r, { ids.local(HubRecords.MOOD, it) }, { ids.local(HubRecords.TAG, it) }) ?: return false
         val mood = feel.mood
-        val entry = HubRecords.str(r, "entry")?.let { ids.local(HubRecords.ENTRY, it) }
+        // On an entry this phone doesn't have (or deleted): the entry covering its time here, never a
+        // dangling id and never dropped to loose when something is on then.
+        val entry = HubRecords.str(r, "entry")?.let { g ->
+            ids.local(HubRecords.ENTRY, g)?.takeIf { Store.entryById(ctx, it) != null } ?: Store.coveringEntry(ctx, ts)
+        }
         val tags = feel.tags
         val refs = HubRecords.refs(r).mapNotNull { (k, id) ->
             ids.local(if (k == "activity") HubRecords.ACT else HubRecords.LINK, id)?.let { k to it }

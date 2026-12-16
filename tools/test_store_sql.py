@@ -66,9 +66,13 @@ def one(db, sql, args=()):
 
 def delete_entry(db, eid):
     """Store.deleteEntry, statement for statement."""
+    act, start = db.execute('SELECT activity_id, start_ms FROM entry WHERE id = ?', (eid,)).fetchone()
     db.execute('BEGIN')
     for k in ('DELETE_ENTRY_LINKS', 'DELETE_ENTRY_EXTRAS', 'DELETE_ENTRY', 'REATTACH_MOMENTS'):
         db.execute(SQL[k], (eid,))
+    if act == 0:
+        nxt = one(db, SQL['NEXT_ENTRY_START'], (start,))
+        db.execute(SQL['REATTACH_LOOSE_IN_SPAN'], (start, nxt if nxt is not None else 2**63 - 1))
     db.execute('COMMIT')
 
 
@@ -118,9 +122,12 @@ def test_moments_follow_the_covering_entry():
     delete_entry(db, 4)
     check(moments(db)[2:4] == [(13, 350, 'early on C', None), (14, 450, 'on C', None)], 'idle covers it: loose, never gone: %r' % moments(db))
     check(one(db, 'SELECT COUNT(*) FROM moment') == 5, 'every moment is still there')
-    # Deleting the idle entry: loose moments aren't on it, so they stay loose (nothing else is touched).
+    # Deleting the idle entry: the loose ones in its time go on what covers it now (A); an imported
+    # loose one stays as it was.
+    db.execute("INSERT INTO moment (id, ts, kind, text, entry_id, source_key) VALUES (16, 360, 'feeling', 'daylio', NULL, 'k1')")
     delete_entry(db, 3)
-    check(one(db, 'SELECT COUNT(*) FROM moment WHERE entry_id IS NULL') == 2, 'loose ones stay loose')
+    check(db.execute('SELECT id, entry_id FROM moment WHERE id IN (13, 14, 16) ORDER BY id').fetchall() == [(13, 1), (14, 1), (16, None)],
+          'loose notes of the gone idle stretch join A; the imported one stays loose: %r' % moments(db))
 
 
 def test_nevermind_switch_keeps_notes():
@@ -171,6 +178,43 @@ def test_recap_fill_and_undo_keep_moments():
     delete_entry(db, 5)  # the undo
     check(one(db, 'SELECT COUNT(*) FROM moment') == 3, 'fill and undo keep every moment')
     check(one(db, 'SELECT entry_id FROM moment WHERE id = 10') is None, "a note on the undone fill goes loose (idle 100 covers it)")
+
+
+def test_idle_span_ends_at_the_next_entry():
+    db = fresh_v2()
+    db.execute('INSERT INTO entry (id, activity_id, start_ms) VALUES (1, 1, 0), (2, 0, 100), (3, 0, 200)')
+    db.execute("INSERT INTO moment (id, ts, kind, text, entry_id) VALUES (9, 150, 'note', 'in it', NULL), (10, 250, 'note', 'in the next idle', NULL), (11, 50, 'note', 'before', NULL)")
+    delete_entry(db, 2)
+    check(db.execute('SELECT id, entry_id FROM moment ORDER BY id').fetchall() == [(9, 1), (10, None), (11, None)],
+          'only the gone stretch: %r' % db.execute('SELECT id, entry_id FROM moment ORDER BY id').fetchall())
+    # The last entry idle (no next): everything loose after its start.
+    db.execute("INSERT INTO moment (id, ts, kind, text, entry_id) VALUES (12, 900, 'note', 'late', NULL)")
+    delete_entry(db, 3)
+    check(one(db, 'SELECT entry_id FROM moment WHERE id = 12') == 1 and one(db, 'SELECT entry_id FROM moment WHERE id = 10') == 1, 'to the end')
+
+
+def test_recap_undo_restore_reattaches():
+    # The recap's undo puts entry 2 back to idle: a note put on it meanwhile goes loose (REATTACH_MOMENTS on it).
+    db = fresh_v2()
+    db.execute('INSERT INTO entry (id, activity_id, start_ms) VALUES (1, 1, 0), (2, 3, 100)')
+    db.execute("INSERT INTO moment (id, ts, kind, text, entry_id) VALUES (9, 150, 'note', 'n', 2)")
+    db.execute('UPDATE entry SET activity_id = 0 WHERE id = 2')
+    db.execute(SQL['REATTACH_MOMENTS'], (2,))
+    check(moments(db) == [(9, 150, 'n', None)], 'loose once its entry is idle again')
+    # Still an activity (an undo that only moved things): it stays on it.
+    db.execute('UPDATE entry SET activity_id = 3 WHERE id = 2')
+    db.execute('UPDATE moment SET entry_id = 2')
+    db.execute(SQL['REATTACH_MOMENTS'], (2,))
+    check(moments(db) == [(9, 150, 'n', 2)], 'stays on an activity that covers it')
+
+
+def test_hub_moment_on_a_missing_entry():
+    # HubSync.applyMoment: a record's entry unknown here or deleted -> the entry covering its time (ENTRY_AT).
+    db = fresh_v2()
+    db.execute('INSERT INTO entry (id, activity_id, start_ms) VALUES (1, 1, 0), (2, 0, 100), (3, 2, 200)')
+    check(one(db, SQL['ENTRY_AT'], (50,)) == 1, 'covered by an activity')
+    check(one(db, SQL['ENTRY_AT'], (150,)) is None, 'idle: loose')
+    check(one(db, SQL['ENTRY_AT'], (250,)) == 3, 'the latest')
 
 
 def test_hub_deletion_keeps_moments():
@@ -852,6 +896,9 @@ def main():
     test_nevermind_switch_keeps_notes()
     test_recap_fill_and_undo_keep_moments()
     test_hub_deletion_keeps_moments()
+    test_idle_span_ends_at_the_next_entry()
+    test_recap_undo_restore_reattaches()
+    test_hub_moment_on_a_missing_entry()
     test_sticky_context()
     test_flow_defaults_and_uses()
     test_titles()

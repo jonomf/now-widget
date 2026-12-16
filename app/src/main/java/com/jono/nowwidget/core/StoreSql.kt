@@ -15,6 +15,12 @@ object StoreSql {
      * before it), or becomes loose when that's idle or there's none (gone entry id).
      */
     const val REATTACH_MOMENTS = "UPDATE moment SET entry_id = (SELECT CASE WHEN e.activity_id = 0 THEN NULL ELSE e.id END FROM entry e WHERE e.start_ms <= moment.ts ORDER BY e.start_ms DESC, e.id DESC LIMIT 1) WHERE entry_id = ?"
+    /**
+     * Deleting an idle entry, run after DELETE_ENTRY: the loose moments made in its time (a note
+     * while nothing was on) go on the entry that covers them now. Imported ones stay as they are
+     * (from, to: the gone entry's start and the next entry's start).
+     */
+    const val REATTACH_LOOSE_IN_SPAN = "UPDATE moment SET entry_id = (SELECT CASE WHEN e.activity_id = 0 THEN NULL ELSE e.id END FROM entry e WHERE e.start_ms <= moment.ts ORDER BY e.start_ms DESC, e.id DESC LIMIT 1) WHERE entry_id IS NULL AND source_key IS NULL AND ts >= ? AND ts < ?"
     /** The times of an entry's moments, to mark their days before they move (entry id). */
     const val MOMENT_TIMES_OF_ENTRY = "SELECT ts FROM moment WHERE entry_id = ?"
     /**

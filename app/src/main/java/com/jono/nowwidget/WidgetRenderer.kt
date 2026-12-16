@@ -378,14 +378,17 @@ object WidgetRenderer {
     }
 
     /**
-     * The strips' 📝 / ＋ column ([on]: 3×1 and wider, outside the flow): 📝 opens the note on what
+     * The strips' 📝 / ＋ column ([on]: 3×1 and wider, outside the flow): 📝 adds a new note on what
      * you're doing straight to typing (lit when it has one), ＋ says what you're doing. The head's
-     * check-in button (mood, feeling words, past check-ins) stays, shown as 🙂 beside it.
+     * button is then 🙂, the check-in box (mood, feeling words) on a blank new check-in; without the
+     * column it stays the head's 📝, which adds a note like every 📝 on the widget.
      */
     private fun quick(ctx: Context, rv: RemoteViews, s: Snapshot, on: Boolean) {
         rv.setViewVisibility(R.id.quick, if (on) View.VISIBLE else View.GONE)
-        // The head's button stays the check-in box; beside the column's 📝 it's 🙂, so there's one 📝.
         rv.setTextViewText(R.id.btn_note, if (on) "🙂" else "📝")
+        rv.setInt(R.id.btn_note, "setBackgroundResource",
+            if ((if (on) s.curHasMoments else s.note != null)) R.drawable.slot_on else R.drawable.slot_off)
+        rv.setOnClickPendingIntent(R.id.btn_note, if (on) openCheckIn(ctx) else openQuickNote(ctx))
         if (!on) return
         rv.setInt(R.id.btn_quick_note, "setBackgroundResource", if (s.note != null) R.drawable.slot_on else R.drawable.slot_off)
         rv.setOnClickPendingIntent(R.id.btn_quick_note, openQuickNote(ctx))
@@ -526,9 +529,9 @@ object WidgetRenderer {
         OptionType.HINT -> openApp(ctx)
     }
 
-    /** A flow button: 📝 opens the check-in box (and ends the flow there); the rest go to the widget. */
+    /** A flow button: 📝 adds a new note (and ends the flow there); the rest go to the widget. */
     fun controlIntent(ctx: Context, step: FlowStep, c: FlowControl): PendingIntent =
-        if (c == FlowControl.NOTE) openNote(ctx, fromFlow = true) else NowWidget.flowIntent(ctx, step, c.key, 0)
+        if (c == FlowControl.NOTE) openQuickNote(ctx, fromFlow = true) else NowWidget.flowIntent(ctx, step, c.key, 0)
 
     /** The flow's "＋": the panel, with the type-ahead picker for the step's kind open over it. */
     private fun openFind(ctx: Context, step: FlowStep): PendingIntent = PendingIntent.getActivity(
@@ -633,10 +636,11 @@ object WidgetRenderer {
         }
         if (showSince) rv.setTextViewText(R.id.cur_since, sinceLine(s, withTotal, withPlace, withContext))
 
-        // The note button lights up once the current activity has a note or feeling.
+        // The head's 📝 adds a new note (lit once what's on has one); the strips with a 📝 column make it 🙂 ([quick]).
+        rv.setTextViewText(R.id.btn_note, "📝")
         rv.setInt(R.id.btn_note, "setBackgroundResource",
-            if (s.curHasMoments) R.drawable.slot_on else R.drawable.slot_off)
-        rv.setOnClickPendingIntent(R.id.btn_note, openNote(ctx))
+            if (s.note != null) R.drawable.slot_on else R.drawable.slot_off)
+        rv.setOnClickPendingIntent(R.id.btn_note, openQuickNote(ctx))
 
         val updater = if (UpdateStatus.available(ctx)) UpdateStatus.updaterIntent(ctx) else null
         rv.setViewVisibility(R.id.update_symbol, if (updater != null) View.VISIBLE else View.GONE)
@@ -854,19 +858,21 @@ object WidgetRenderer {
         PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
     )
 
-    /** The strips' 📝: adds a new note on what you're doing (never changes one already there), keyboard up. */
-    private fun openQuickNote(ctx: Context): PendingIntent = PendingIntent.getActivity(
-        ctx, 15,
-        Intent(ctx, QuickNoteActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+    /** Every 📝 on the widget: a new note on what you're doing (never changes one already there), keyboard up. */
+    private fun openQuickNote(ctx: Context, fromFlow: Boolean = false): PendingIntent = PendingIntent.getActivity(
+        ctx, if (fromFlow) 5 else 15,
+        Intent(ctx, QuickNoteActivity::class.java)
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            .putExtra(QuickNoteActivity.EXTRA_FROM_FLOW, fromFlow),
         PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
     )
 
-    /** [fromFlow]: the flow's 📝, which ends the flow and opens a new check-in for the new activity. */
-    private fun openNote(ctx: Context, fromFlow: Boolean = false): PendingIntent = PendingIntent.getActivity(
-        ctx, if (fromFlow) 5 else 3,
+    /** The strips' 🙂: the check-in box (mood, feeling words, past check-ins), on a blank new check-in. */
+    private fun openCheckIn(ctx: Context): PendingIntent = PendingIntent.getActivity(
+        ctx, 3,
         Intent(ctx, NoteActivity::class.java)
             .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-            .putExtra(NoteActivity.EXTRA_FROM_FLOW, fromFlow),
+            .putExtra(NoteActivity.EXTRA_NEW, true),
         PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
     )
 

@@ -70,7 +70,8 @@ class NoteActivity : Activity() {
         loaded = if (saved) {
             val id = s!!.getLong(KEY_LOADED, -1L)
             moments.firstOrNull { it.id == id }
-        } else if (fromFlow) {
+        } else if (fromFlow || intent?.getBooleanExtra(EXTRA_NEW, false) == true) {
+            // From the widget: a blank new check-in, never an existing one.
             null
         } else {
             moments.getOrNull(CheckInNav.openOn(moments))
@@ -321,6 +322,8 @@ class NoteActivity : Activity() {
 
     companion object {
         const val EXTRA_FROM_FLOW = "from_flow"
+        /** Open on a blank new check-in (the widget's 🙂). */
+        const val EXTRA_NEW = "new"
         private const val KEY_LOADED = "loaded"
         private const val KEY_MOOD = "mood"
         private const val KEY_TAGS = "tags"

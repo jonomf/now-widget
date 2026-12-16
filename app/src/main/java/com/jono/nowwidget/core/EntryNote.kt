@@ -45,18 +45,27 @@ object EntryNote {
     }
 
     /**
-     * A note with words, which nothing but his own confirmed delete may remove (kind, text, whether
-     * it's a tracker reading). Feelings, readings and empty notes aren't guarded this way.
+     * A note or feeling with words, which nothing but his own confirmed delete may remove (kind,
+     * text, whether it's a tracker reading). Readings, and notes or feelings without words, aren't.
      */
     fun guarded(kind: String, text: String?, reading: Boolean): Boolean =
-        kind == MomentKind.NOTE && !reading && clean(text ?: "").isNotEmpty()
+        (kind == MomentKind.NOTE || kind == MomentKind.FEELING) && !reading && clean(text ?: "").isNotEmpty()
+
+    /**
+     * Leaving the box without Save (Close, a tap outside, Back, Home): typed words are never lost.
+     * Adding ([editing] false): words make a new note. Editing [note]: changed words are saved; an
+     * emptied box keeps the note as it was (only Save, then a confirm, deletes); a note removed
+     * meanwhile gets the words as a new one.
+     */
+    fun leave(note: Moment?, text: String, editing: Boolean): Save =
+        if (!editing) add(text) else edit(note, text).let { if (it == Save.ASK_DELETE) Save.NONE else it }
 
     /**
      * The notes already there, shown above the 📝 box: notes with words on entry [entryId] (when idle,
      * null: the loose ones at or after [since]), newest first. Feelings and readings aren't listed.
      */
     fun earlier(moments: List<Moment>, entryId: Long?, since: Long?): List<Moment> =
-        moments.filter { guarded(it.kind, it.text, it.trackerId != null) }
+        moments.filter { it.kind == MomentKind.NOTE && guarded(it.kind, it.text, it.trackerId != null) }
             .filter { m -> if (entryId != null) m.entryId == entryId else m.entryId == null && (since == null || m.ts >= since) }
             .sortedWith(compareByDescending<Moment> { it.ts }.thenByDescending { it.id })
 

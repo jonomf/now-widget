@@ -22,13 +22,17 @@ import com.jono.nowwidget.core.MomentKind
 /**
  * The note box, in two modes.
  *
- * **Add** (the widget's 📝, the panel's ＋ Add note): the box starts empty and Save adds a new note
- * at the time it's saved, on what's on (a loose one while nothing is). The notes already on the
- * entry show read-only above the box, newest first with their times. Clear only clears the box;
+ * **Add** (every 📝 on the widget, the panel's ＋ Add note): the box starts empty and Save adds a
+ * new note at the time it's saved, on what's on (a loose one while nothing is). The notes already on
+ * the entry show read-only above the box, newest first with their times. Clear only clears the box;
  * saving it empty does nothing. Nothing that was there before is ever changed or removed.
  *
  * **Edit** ([EXTRA_MOMENT]: the panel's note text or its Edit): the box opens on that one note.
  * Save changes it in place (its time is kept); emptied, Save asks "Delete this note?" first.
+ *
+ * Typed words are never lost: leaving without Save (Close, a tap outside, Back, Home, another app)
+ * keeps them ([EntryNote.leave]): a new note in add mode, the changed note in edit mode (emptied, the
+ * note stays as it was). A rotation keeps the box open with what's in it, mode included.
  *
  * `[[` suggests links in both.
  */
@@ -40,6 +44,8 @@ class QuickNoteActivity : Activity() {
     private var since: Long = 0L
     /** Edit mode: the note being edited. Null in add mode. */
     private var editId: Long? = null
+    /** Saved, deleted or kept already: leaving doesn't save it again. */
+    private var handled = false
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -51,6 +57,7 @@ class QuickNoteActivity : Activity() {
         super.onNewIntent(intent)
         setIntent(intent)
         if (::dialog.isInitialized) {
+            keep()
             dialog.setOnDismissListener(null)
             dialog.dismiss()
         }
@@ -60,12 +67,22 @@ class QuickNoteActivity : Activity() {
     /** Never left behind, stale, for a later tap to bring back; a rotation keeps it. */
     override fun onStop() {
         super.onStop()
-        if (!isChangingConfigurations) finish()
+        if (!isChangingConfigurations) {
+            keep()
+            finish()
+        }
     }
 
     private fun open(s: Bundle?) {
         val now = System.currentTimeMillis()
-        editId = intent.getLongExtra(EXTRA_MOMENT, -1L).takeIf { it >= 0 }
+        handled = false
+        // The flow's 📝: the flow ends on the widget, and this adds a note on what you just switched to.
+        if (s == null && intent.getBooleanExtra(EXTRA_FROM_FLOW, false)) {
+            CheckIn.end(this)
+            WidgetRenderer.refresh(this)
+        }
+        editId = if (s != null && s.containsKey(KEY_EDIT)) s.getLong(KEY_EDIT).takeIf { it >= 0 }
+        else intent.getLongExtra(EXTRA_MOMENT, -1L).takeIf { it >= 0 }
         val editing = editId?.let { id -> Store.momentById(this, id) }
         if (editId != null && editing == null) {
             // Gone meanwhile (deleted in the timeline or on the PC): add a new one instead.
@@ -105,8 +122,11 @@ class QuickNoteActivity : Activity() {
             .setView(box)
             .setPositiveButton("Save", null)
             .setNeutralButton("Clear", null)
-            .setNegativeButton("Cancel", null)
-            .setOnDismissListener { finish() }
+            .setNegativeButton("Close", null)
+            .setOnDismissListener {
+                keep()
+                finish()
+            }
             .create()
         dialog.window?.setSoftInputMode(
             WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_VISIBLE or WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE
@@ -155,6 +175,7 @@ class QuickNoteActivity : Activity() {
     override fun onSaveInstanceState(outState: Bundle) {
         super.onSaveInstanceState(outState)
         outState.putLong(KEY_ENTRY, entryId ?: -1L)
+        outState.putLong(KEY_EDIT, editId ?: -1L)
         outState.putString(KEY_TEXT, input.text.toString())
     }
 
@@ -165,6 +186,22 @@ class QuickNoteActivity : Activity() {
             dialog.dismiss()
         }
         super.onDestroy()
+    }
+
+    /** Leaving without Save: what was typed is kept (see [EntryNote.leave]); never a delete. Once only. */
+    private fun keep() {
+        if (handled || !::input.isInitialized) return
+        handled = true
+        val text = EntryNote.clean(input.text.toString())
+        val id = editId
+        val note = id?.let { Store.momentById(this, it) }?.takeIf { it.kind != MomentKind.TRACKER }
+        when (EntryNote.leave(note, text, editing = id != null)) {
+            EntryNote.Save.CREATE -> addNew(text)
+            EntryNote.Save.UPDATE -> Store.updateMoment(this, note!!, note.ts, text, note.moodId, note.tags)
+            else -> return
+        }
+        Toast.makeText(this, if (id == null) "Note saved" else "Note change saved", Toast.LENGTH_SHORT).show()
+        WidgetRenderer.refresh(this)
     }
 
     private fun save() {
@@ -188,6 +225,7 @@ class QuickNoteActivity : Activity() {
                     .setMessage("Delete this note?")
                     .setNegativeButton("Cancel", null)
                     .setPositiveButton("Delete") { _, _ ->
+                        handled = true
                         if (Store.deleteMoment(this, id, confirmedNote = true)) {
                             Toast.makeText(this, "Note deleted", Toast.LENGTH_SHORT).show()
                         }
@@ -211,6 +249,7 @@ class QuickNoteActivity : Activity() {
     }
 
     private fun done() {
+        handled = true
         WidgetRenderer.refresh(this)
         dialog.dismiss()
     }
@@ -218,6 +257,9 @@ class QuickNoteActivity : Activity() {
     companion object {
         /** Edit this one note (moment id). Without it the box adds a new note. */
         const val EXTRA_MOMENT = "moment"
+        /** The check-in flow's 📝: end the flow, then add a note. */
+        const val EXTRA_FROM_FLOW = "from_flow"
+        private const val KEY_EDIT = "edit"
         private const val KEY_ENTRY = "entry"
         private const val KEY_TEXT = "text"
         private const val MAX_EARLIER = 6

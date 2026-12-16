@@ -574,9 +574,9 @@ class TimelineActivity : Activity() {
                     Store.updateMoment(this, m, ts, form.text.text.toString().trim(), form.moodId, form.tags)
                     changed()
                 } else if (EntryNote.guarded(m.kind, m.text, m.trackerId != null)) {
-                    // A note emptied: only gone after he says so.
+                    // A note or feeling with words, emptied: only gone after he says so.
                     AlertDialog.Builder(this)
-                        .setMessage("Delete this note?")
+                        .setMessage(if (m.kind == MomentKind.NOTE) "Delete this note?" else "Delete this check-in?")
                         .setNegativeButton("Cancel", null)
                         .setPositiveButton("Delete") { _, _ ->
                             Store.deleteMoment(this, m.id, confirmedNote = true)

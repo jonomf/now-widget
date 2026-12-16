@@ -16,6 +16,7 @@ import android.widget.Toast
 import com.jono.nowwidget.core.Act
 import com.jono.nowwidget.core.CheckInFlow
 import com.jono.nowwidget.core.DayRecap
+import com.jono.nowwidget.core.Moment
 import com.jono.nowwidget.core.DiaryDay
 import com.jono.nowwidget.core.Entry
 import com.jono.nowwidget.core.FillPart
@@ -117,7 +118,8 @@ class RecapActivity : Activity() {
         data class Remove(val wrote: Entry) : UndoOp()
         /** Add back an idle entry the fill removed (it gets a new id). */
         data class ReAdd(val old: Entry) : UndoOp()
-        data class RemoveMoment(val momentId: Long) : UndoOp()
+        /** Delete a moment the recap saved, if it's still exactly as saved ([wrote]). */
+        data class RemoveMoment(val momentId: Long, val wrote: Moment?) : UndoOp()
     }
 
     class UndoStep(val label: String, val ops: List<UndoOp>)
@@ -382,7 +384,7 @@ class RecapActivity : Activity() {
                     if (Store.dayHealth(this, forDay, 1).firstOrNull()?.sleep != null) throw Stale()
                     val a = Store.addReading(this, bedT, bed, "", null)
                     val b = Store.addReading(this, wokeT, woke, "", null)
-                    UndoStep("Saved sleep " + range(bed, woke), listOf(UndoOp.RemoveMoment(a), UndoOp.RemoveMoment(b)))
+                    UndoStep("Saved sleep " + range(bed, woke), listOf(UndoOp.RemoveMoment(a, Store.momentById(this, a)), UndoOp.RemoveMoment(b, Store.momentById(this, b))))
                 }
             }
         })
@@ -761,7 +763,7 @@ class RecapActivity : Activity() {
                         val r = RecapNotice.recap(this, forDay)
                         if (!r.moodMissing) throw Stale()
                         val id = Store.addMoment(this, at, "", text, m.id, emptyList(), null)
-                        UndoStep("Saved " + moodFace(m) + " for the day", listOf(UndoOp.RemoveMoment(id)))
+                        UndoStep("Saved " + moodFace(m) + " for the day", listOf(UndoOp.RemoveMoment(id, Store.momentById(this, id))))
                     }
                 }
                 noteField.setText("")
@@ -804,14 +806,21 @@ class RecapActivity : Activity() {
                             if (same) Store.deleteEntry(this, op.wrote.id)
                         }
                         is UndoOp.Restore -> (Store.entryById(this, op.old.id) == op.wrote).also { same ->
-                            if (same) Store.updateEntry(this, op.old.id, op.old.activityId, op.old.start, op.old.links, op.old.contextId, op.old.title, op.old.extras)
+                            if (same) {
+                                Store.updateEntry(this, op.old.id, op.old.activityId, op.old.start, op.old.links, op.old.contextId, op.old.title, op.old.extras)
+                                // Anything put on it meanwhile goes where its time belongs now (loose, once it's idle again).
+                                Store.reattachMoments(this, op.old.id)
+                            }
                         }
                         // Back in place unless something else starts there now.
                         is UndoOp.ReAdd -> Store.entriesStarting(this, op.old.start, op.old.start + 1).isEmpty().also { free ->
                             if (free) Store.addEntry(this, op.old.activityId, op.old.start, op.old.links, op.old.contextId, op.old.title, op.old.extras)
                         }
-                        // Only what the recap itself saved (a reading, a mood); a note is never removed here.
-                        is UndoOp.RemoveMoment -> Store.deleteMoment(this, op.momentId, confirmedNote = false)
+                        // Only what the recap itself saved (a reading, a mood), and only as it saved it: once
+                        // changed since (words added, on the PC or the widget), it stays. Undo is his own tap.
+                        is UndoOp.RemoveMoment -> (op.wrote != null && Store.momentById(this, op.momentId) == op.wrote).also { same ->
+                            if (same) Store.deleteMoment(this, op.momentId, confirmedNote = true)
+                        }
                     }
                     if (!done) skipped++
                 }

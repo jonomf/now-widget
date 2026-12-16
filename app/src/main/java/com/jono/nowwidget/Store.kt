@@ -1177,6 +1177,7 @@ object Store {
     fun deleteEntry(ctx: Context, id: Long) {
         tx(ctx) { d ->
             val old = startOf(ctx, id)
+            val wasIdle = d.rawQuery("SELECT activity_id FROM entry WHERE id = ?", args(id)).use { c -> c.moveToFirst() && c.getLong(0) == IDLE }
             val times = d.rawQuery(StoreSql.MOMENT_TIMES_OF_ENTRY, args(id)).use { c ->
                 val out = ArrayList<Long>()
                 while (c.moveToNext()) out.add(c.getLong(0))
@@ -1186,6 +1187,11 @@ object Store {
             d.execSQL(StoreSql.DELETE_ENTRY_EXTRAS, arrayOf<Any>(id))
             d.execSQL(StoreSql.DELETE_ENTRY, arrayOf<Any>(id))
             d.execSQL(StoreSql.REATTACH_MOMENTS, arrayOf<Any>(id))
+            if (wasIdle && old != null) {
+                // An idle stretch's loose notes go on what covers their time now.
+                val next = d.rawQuery(StoreSql.NEXT_ENTRY_START, args(old)).use { c -> if (c.moveToFirst()) c.longOrNull(0) else null }
+                d.execSQL(StoreSql.REATTACH_LOOSE_IN_SPAN, arrayOf<Any>(old, next ?: Long.MAX_VALUE))
+            }
             if (old != null) dirtyAround(ctx, old)
             // Each moved moment's day too (one before the entry's start can be on an earlier day).
             times.map { DiaryDay.start(it) }.distinct().forEach { markDay(d, it) }
@@ -1285,6 +1291,26 @@ object Store {
 
     fun hasMoments(ctx: Context, entryId: Long): Boolean =
         db(ctx).rawQuery("SELECT 1 FROM moment WHERE entry_id = ? LIMIT 1", args(entryId)).use { it.moveToFirst() }
+
+    /**
+     * After an entry changed in place (the recap's undo putting an activity back to idle): each of
+     * its moments goes on the entry that covers its time now (loose while idle).
+     */
+    fun reattachMoments(ctx: Context, entryId: Long) {
+        tx(ctx) { d ->
+            val times = d.rawQuery(StoreSql.MOMENT_TIMES_OF_ENTRY, args(entryId)).use { c ->
+                val out = ArrayList<Long>()
+                while (c.moveToNext()) out.add(c.getLong(0))
+                out
+            }
+            d.execSQL(StoreSql.REATTACH_MOMENTS, arrayOf<Any>(entryId))
+            times.map { DiaryDay.start(it) }.distinct().forEach { markDay(d, it) }
+            if (times.isNotEmpty()) exportersChanged(ctx)
+        }
+    }
+
+    /** The entry (not idle) running at [ts]: where a moment whose own entry is gone belongs. */
+    fun coveringEntry(ctx: Context, ts: Long): Long? = entryAt(ctx, ts)
 
     /** A moment on the latest entry, or a loose one made since it started (an idle stretch's note). */
     private fun latestHoldsMoments(ctx: Context, latest: Entry): Boolean =
@@ -1394,8 +1420,8 @@ object Store {
         db(ctx).rawQuery("SELECT 1 FROM moment WHERE id = ?", args(id)).use { it.moveToFirst() }
 
     /**
-     * The only way a moment is removed. A note with words is removed only when [confirmedNote]: the
-     * user deleted that very note himself (a confirm in the note box or the timeline, or a deletion
+     * The only way a moment is removed. A note or feeling with words is removed only when
+     * [confirmedNote]: the user deleted that very one himself (a confirm in the note box or the timeline, or a deletion
      * he made on the PC). Anything else asking to remove one is refused, so no side effect can ever
      * destroy a note. Returns whether it was removed.
      */

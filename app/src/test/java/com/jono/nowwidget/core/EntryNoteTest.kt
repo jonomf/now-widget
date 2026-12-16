@@ -73,12 +73,28 @@ class EntryNoteTest {
     }
 
     @Test
+    fun leavingWithoutSaveNeverLosesWords() {
+        val m = note(1, 100, 7, "painting the fence")
+        // Add mode: words become a new note; nothing typed, nothing happens.
+        assertEquals(EntryNote.Save.CREATE, EntryNote.leave(null, "second coat", editing = false))
+        assertEquals(EntryNote.Save.NONE, EntryNote.leave(null, "  ", editing = false))
+        // Edit mode: changes are kept; emptied keeps the note as it was (never a delete).
+        assertEquals(EntryNote.Save.UPDATE, EntryNote.leave(m, "painting the gate", editing = true))
+        assertEquals(EntryNote.Save.NONE, EntryNote.leave(m, "", editing = true))
+        assertEquals(EntryNote.Save.NONE, EntryNote.leave(m, "painting the fence ", editing = true))
+        // The note went away meanwhile: the words are a new note.
+        assertEquals(EntryNote.Save.CREATE, EntryNote.leave(null, "painting the gate", editing = true))
+    }
+
+    @Test
     fun onlyAConfirmedDeleteRemovesANoteWithWords() {
         assertTrue(EntryNote.guarded(MomentKind.NOTE, "painting", reading = false))
         assertTrue(EntryNote.guarded(MomentKind.NOTE, "  imported, titled  ", reading = false))
         assertFalse(EntryNote.guarded(MomentKind.NOTE, "  ", reading = false))
         assertFalse(EntryNote.guarded(MomentKind.NOTE, null, reading = false))
-        assertFalse(EntryNote.guarded(MomentKind.FEELING, "tired", reading = false))
+        // A feeling with words gets the same confirm; one without (a face, tags) doesn't.
+        assertTrue(EntryNote.guarded(MomentKind.FEELING, "tired", reading = false))
+        assertFalse(EntryNote.guarded(MomentKind.FEELING, "", reading = false))
         assertFalse(EntryNote.guarded(MomentKind.TRACKER, "note", reading = true))
     }
 
