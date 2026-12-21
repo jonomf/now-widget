@@ -79,7 +79,8 @@ object Notifier {
 
     /** The plan's step as the lock screen shows it: no title, no time and no next step's title, unless he allows them. */
     private fun lockPlan(ctx: Context, s: Snapshot): PlanSteps.Offer? {
-        val o = s.plan ?: return null
+        // What's only coming up stays off the lock screen.
+        val o = s.plan?.takeIf { it.phase != PlanSteps.Phase.NEXT } ?: return null
         return if (Prefs.planTitlesOnLock(ctx)) o else PlanSteps.generic(o, PLANNED_STEP)
     }
 
@@ -123,7 +124,7 @@ object Notifier {
         // Start-time chips: times and activity names are on the lock screen already; never moods.
         WidgetRenderer.startedRow(ctx, rv, R.id.started_box, s, WidgetRenderer.StartedMode.NOTIF)
         // An expanded notification can't grow: the step's two lines take a row of buttons.
-        WidgetRenderer.grid(ctx, rv, R.id.grid, R.layout.row_fixed, R.layout.slot, s, BIG_COLS, if (s.plan != null) BIG_ROWS - 1 else BIG_ROWS)
+        WidgetRenderer.grid(ctx, rv, R.id.grid, R.layout.row_fixed, R.layout.slot, s, BIG_COLS, if (lockPlan(ctx, s) != null) BIG_ROWS - 1 else BIG_ROWS)
         WidgetRenderer.people(ctx, rv, R.id.people_row, s, BIG_PEOPLE, names = true)
         return rv
     }

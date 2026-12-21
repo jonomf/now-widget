@@ -48,6 +48,9 @@ object PlanSteps {
     /** A plan is stale this long after its deadline: it's no longer offered, whatever its state. */
     const val STALE_MS = 12L * 60 * 60_000L
 
+    /** With nothing due, the next step can be started early from this long before its time. */
+    const val AHEAD_MS = 12L * 60 * 60_000L
+
     /** How long a tap on a step can be undone. */
     const val UNDO_MS = StartShift.UNDO_MS
 
@@ -117,7 +120,8 @@ object PlanSteps {
         return st.entryId == null && st.entryGid == null && latest.start <= (st.started ?: Long.MAX_VALUE)
     }
 
-    enum class Phase { CURRENT, LATE, PAUSED, DOING, FINISHED }
+    /** [NEXT]: nothing is due, and this is what comes up (its time is the latest it can start, so it can be done early). */
+    enum class Phase { CURRENT, LATE, PAUSED, DOING, FINISHED, NEXT }
     enum class Tap { DO, ELSE, SKIP, DONE, UNDO }
 
     /** A button: what it does, to which step, its words, and shorter ones for the small sizes. */
@@ -153,6 +157,18 @@ object PlanSteps {
             }
         }.sortedWith(compareBy<Found>({ if (now < it.step.end) 0 else 1 }, { -it.step.start })).firstOrNull()
 
+    /** With nothing due: the next step to come up within [AHEAD_MS], after the last one that was started or done. */
+    private fun upcoming(plans: List<Plan>, states: Map<String, StepState>, now: Long): Found? =
+        plans.filter { live(it, now) }.flatMap { p ->
+            val lastWorked = p.steps.indexOfLast { s ->
+                states[ref(p.id, s.key)]?.status.let { it == StepStatus.DOING || it == StepStatus.PAUSED || it == StepStatus.DONE }
+            }
+            p.steps.mapIndexedNotNull { i, s ->
+                val st = states[ref(p.id, s.key)]
+                Found(p, s, st).takeIf { mine(s) && i > lastWorked && s.start > now && s.start - now <= AHEAD_MS && (st == null || st.status == StepStatus.TODO) }
+            }
+        }.minByOrNull { it.step.start }
+
     /** The next step of [p] after [key] that's still to do. */
     fun next(p: Plan, key: String, states: Map<String, StepState>): PlanStep? {
         val at = p.steps.indexOfFirst { it.key == key }
@@ -187,7 +203,13 @@ object PlanSteps {
                 return Offer(undoable.ref, "✓ " + s.title, "", Phase.FINISHED, listOfNotNull(n, undoButton()))
             }
         }
-        val f = due(plans, states, now) ?: return skipped(plans, undoable)
+        val f = due(plans, states, now) ?: run {
+            val n = upcoming(plans, states, now) ?: return skipped(plans, undoable)
+            val nr = ref(n.plan.id, n.step.key)
+            return Offer(nr, "Next: " + n.step.title, "at " + clock(n.step.start, n.plan.tz), Phase.NEXT, listOfNotNull(
+                Button(Tap.DO, nr, "Start now", "Start", main = true), undoButton() ?: Button(Tap.ELSE, nr, "Not yet", "Later"), Button(Tap.SKIP, nr, "Skip", "Skip"),
+            )).takeIf { it.hushKey != hushed }
+        }
         val r = ref(f.plan.id, f.step.key)
         val st = f.state?.status
         val phase = when {
@@ -216,10 +238,10 @@ object PlanSteps {
     fun generic(o: Offer, name: String): Offer =
         o.copy(title = name, time = "", buttons = o.buttons.map { if (it.label.startsWith("Next: ")) it.copy(label = "Next step") else it })
 
-    /** The next moment the offer can change by itself: a step starting or getting late, or a plan going stale. */
+    /** The next moment the offer can change by itself: a step coming within reach, starting or getting late, or a plan going stale. */
     fun nextBoundary(plans: List<Plan>, now: Long): Long? =
         plans.filter { live(it, now) }
-            .flatMap { p -> p.steps.filter { mine(it) }.flatMap { listOf(it.start, it.end) } + (p.deadline + STALE_MS) }
+            .flatMap { p -> p.steps.filter { mine(it) }.flatMap { listOf(it.start - AHEAD_MS, it.start, it.end) } + (p.deadline + STALE_MS) }
             .filter { it > now }.minOrNull()
 
     fun find(plans: List<Plan>, ref: String): Pair<Plan, PlanStep>? {

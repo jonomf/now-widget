@@ -268,7 +268,7 @@ object WidgetRenderer {
             sinceText = (cur?.start ?: idle)?.let { Fmt.since(ctx, it) } ?: "",
             idleSince = idle,
             // A plan's step comes before what the calendar suggests.
-            nudge = if (plan != null) null else nudge(ctx, now, buttons, byId, plans),
+            nudge = if (plan != null && plan.phase != PlanSteps.Phase.NEXT) null else nudge(ctx, now, buttons, byId, plans),
             plan = plan,
             planInPanel = plan ?: PlanControls.offer(ctx, plans, latest, now, hush = false),
             flow = flow,
@@ -411,7 +411,7 @@ object WidgetRenderer {
         if (flow == null) {
             // A plan's step the same way: its title, and one button for the whole lower half. (While it's
             // paused, what's on instead shows as usual; the panel has Resume.)
-            val step = s.plan?.takeIf { it.phase != PlanSteps.Phase.PAUSED }
+            val step = s.plan?.takeIf { it.phase != PlanSteps.Phase.PAUSED && it.phase != PlanSteps.Phase.NEXT }
             val main = step?.buttons?.firstOrNull { it.main }
             if (step == null || main == null) {
                 rv.setViewVisibility(R.id.flow_hit, View.GONE)

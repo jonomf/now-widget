@@ -110,7 +110,7 @@ class PlanStepsTest {
         assertEquals(PlanSteps.Phase.CURRENT, o.phase)
         assertEquals(listOf("Doing it", "Something else", "Skip"), o.buttons.map { it.label })
         assertTrue(o.buttons.first().main)
-        assertNull(offer(-1))
+        assertEquals(PlanSteps.Phase.NEXT, offer(-1)!!.phase)
         assertNull(offer(10, plans = emptyList()))
     }
 
@@ -129,14 +129,14 @@ class PlanStepsTest {
     @Test
     fun buffersAndOtherPeoplesStepsAreNeverOffered() {
         val states = map(st("a", StepStatus.DONE), st("b", StepStatus.DONE))
-        assertNull(offer(65, states))
-        assertNull(offer(75, states))
+        assertEquals("p1/c", offer(65, states)!!.ref)
+        assertEquals("p1/c", offer(75, states)!!.ref)
         assertEquals("c", PlanSteps.next(plan, "b", states)!!.key)
     }
 
     @Test
     fun aStepBeforeOneAlreadyWorkedOnIsOver() {
-        assertNull(offer(70, map(st("b", StepStatus.DONE))))
+        assertEquals("p1/c", offer(70, map(st("b", StepStatus.DONE)))!!.ref)
         // Skipping a later one doesn't say the earlier one is over.
         assertEquals("p1/a", offer(65, map(st("b", StepStatus.SKIPPED)))!!.ref)
     }
@@ -189,7 +189,29 @@ class PlanStepsTest {
     }
 
     @Test
+    fun withNothingDueTheNextStepCanBeStartedEarly() {
+        val o = offer(-240)!!
+        assertEquals("p1/a", o.ref)
+        assertEquals("Next: Do a, at 0", o.line)
+        assertEquals(PlanSteps.Phase.NEXT, o.phase)
+        assertEquals(listOf("Start now", "Not yet", "Skip"), o.buttons.map { it.label })
+        assertNull(offer(-12 * 60 - 1))
+        // Working ahead: the first two are done long before their time.
+        val ahead = map(st("a", StepStatus.DONE), st("b", StepStatus.DONE))
+        assertEquals("p1/c", offer(-200, ahead)!!.ref)
+        // "Not yet" hides it until it's due.
+        assertNull(offer(-240, hushed = o.hushKey))
+        assertEquals(PlanSteps.Phase.CURRENT, offer(1, hushed = o.hushKey)!!.phase)
+        // Something due comes before what's next.
+        assertEquals("p1/a", offer(10)!!.ref)
+        // All done: nothing.
+        assertNull(offer(-200, map(st("a", StepStatus.DONE), st("b", StepStatus.DONE), st("c", StepStatus.DONE))))
+        assertEquals("Planned step", PlanSteps.generic(o, "Planned step").line)
+    }
+
+    @Test
     fun boundariesAreHisStepsAndTheStaleLimit() {
+        assertEquals(t0 - 12 * h, PlanSteps.nextBoundary(listOf(plan), t0 - 13 * h))
         assertEquals(t0, PlanSteps.nextBoundary(listOf(plan), t0 - 1))
         assertEquals(t0 + 60 * m, PlanSteps.nextBoundary(listOf(plan), t0 + 30 * m))
         assertEquals(t0 + 80 * m, PlanSteps.nextBoundary(listOf(plan), t0 + 60 * m))
@@ -295,12 +317,16 @@ class PlanStepsTest {
         assertEquals("✓ Do a", o.line)
         assertEquals(listOf("Next: Do b", "Undo"), o.buttons.map { it.label })
         // A minute later there's nothing to do until b's time.
-        assertNull(offer(25, map(done), idle, u))
-        // Skipped with nothing else due: Undo alone.
+        assertEquals(PlanSteps.Phase.NEXT, offer(25, map(done), idle, u)!!.phase)
+        // Skipped with nothing else due: what's next, and Undo.
         val skipped = st("a", StepStatus.SKIPPED)
         val us = undo(PlanSteps.Tap.SKIP, "p1/a", t0 + 20 * m, null, PlanSteps.Change(null, skipped))
         val os = PlanSteps.offer(listOf(plan), map(skipped), null, us, null, t0 + 20 * m + 5_000, clock)!!
-        assertEquals(listOf("Undo"), os.buttons.map { it.label })
+        assertEquals(listOf("Start now", "Undo", "Skip"), os.buttons.map { it.label })
+        // The last step skipped, with nothing after it: Undo alone.
+        val last = Plan("p1", "Trip", "America/New_York", t0 + 2 * h, true, listOf(step("a", 0, 30)))
+        val ol = PlanSteps.offer(listOf(last), map(skipped), null, us, null, t0 + 20 * m + 5_000, clock)!!
+        assertEquals(listOf("Undo"), ol.buttons.map { it.label })
     }
 
     // --- The entry it makes ---
