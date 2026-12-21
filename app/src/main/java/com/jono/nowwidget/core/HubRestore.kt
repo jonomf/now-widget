@@ -28,7 +28,7 @@ object HubRestore {
     const val ACTIVE_MS = 24 * 60 * 60_000L
 
     /** Kinds in the order a restore takes them in: definitions before the entries and moments that use them. */
-    val ORDER = listOf("act", "link", "mood", "tag", "tracker", "entry", "moment")
+    val ORDER = listOf("act", "link", "mood", "tag", "tracker", "entry", "moment", "plan", "step")
 
     /**
      * One phone install found in the hub. Counts are of its records as they stand (the newest

@@ -11,6 +11,7 @@ import com.jono.nowwidget.core.CalIdentity
 import com.jono.nowwidget.core.CalProvider
 import com.jono.nowwidget.core.CalRow
 import com.jono.nowwidget.core.DesiredEvent
+import com.jono.nowwidget.core.PlanSteps
 import com.jono.nowwidget.core.PlannedEvent
 import com.jono.nowwidget.core.SeenEvent
 
@@ -190,6 +191,7 @@ object CalendarAccess {
             CalendarContract.Instances.ALL_DAY,
             CalendarContract.Instances.STATUS,
             CalendarContract.Instances.SELF_ATTENDEE_STATUS,
+            CalendarContract.Instances.DESCRIPTION,
         )
         val out = ArrayList<PlannedEvent>()
         val b = CalendarContract.Instances.CONTENT_URI.buildUpon()
@@ -205,7 +207,7 @@ object CalendarAccess {
                 if (!c.isNull(6) && c.getInt(6) == CalendarContract.Attendees.ATTENDEE_STATUS_DECLINED) continue
                 val begin = c.getLong(2)
                 val end = c.getLong(3)
-                if (end > begin) out.add(PlannedEvent(c.str(0), cal, begin, end))
+                if (end > begin) out.add(PlannedEvent(c.str(0), cal, begin, end, PlanSteps.tagOf(c.str(7)) ?: PlanSteps.tagOf(c.str(0))))
             }
         }
         return out.sortedBy { it.from }

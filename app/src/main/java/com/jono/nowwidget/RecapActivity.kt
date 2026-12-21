@@ -28,6 +28,9 @@ import com.jono.nowwidget.core.Link
 import com.jono.nowwidget.core.LinkKind
 import com.jono.nowwidget.core.Mood
 import com.jono.nowwidget.core.ObsidianDay
+import com.jono.nowwidget.core.Plan
+import com.jono.nowwidget.core.PlanStep
+import com.jono.nowwidget.core.PlanSteps
 import com.jono.nowwidget.core.Recap
 import com.jono.nowwidget.core.RecapRow
 import com.jono.nowwidget.core.Together
@@ -46,7 +49,8 @@ import java.util.concurrent.Executors
  * by what you usually do at that time, then optional At and With chips, then Save. Idle stretches
  * that aren't gaps (the morning, the evening, sleep, short ones) are listed compactly: Fill flags
  * one as a gap and opens the same filler (nothing is stored about the flag). "How was today?"
- * saves a mood for the day. Every change goes through the Store (so the exports and the hub see it),
+ * saves a mood for the day. A Backplan plan's steps from the day that nobody marked are listed first,
+ * with Done, Skipped and Leave. Every change goes through the Store (so the exports and the hub see it),
  * on a background thread; the last change can be undone for 10 seconds.
  */
 class RecapActivity : Activity() {
@@ -96,6 +100,8 @@ class RecapActivity : Activity() {
         val sleep: SleepLine?,
         val bed: Tracker?,
         val woke: Tracker?,
+        /** The day's plan steps nobody marked. */
+        val steps: List<Pair<Plan, PlanStep>>,
     )
 
     /** What one open row needs: activities ranked for its time, and the defaults from before it. */
@@ -120,6 +126,8 @@ class RecapActivity : Activity() {
         data class ReAdd(val old: Entry) : UndoOp()
         /** Delete a moment the recap saved, if it's still exactly as saved ([wrote]). */
         data class RemoveMoment(val momentId: Long, val wrote: Moment?) : UndoOp()
+        /** Put a plan step's mark back. */
+        data class Unmark(val change: PlanSteps.Change) : UndoOp()
     }
 
     class UndoStep(val label: String, val ops: List<UndoOp>)
@@ -241,6 +249,8 @@ class RecapActivity : Activity() {
             sleep = Store.dayHealth(this, d, 1, now).firstOrNull()?.sleep,
             bed = trackers.firstOrNull { it.preset == TrackerPreset.BED && !it.archived },
             woke = trackers.firstOrNull { it.preset == TrackerPreset.WOKE && !it.archived },
+            // A plan that's stale by now was still that day's: any with a deadline from the day on.
+            steps = PlanSteps.unmarked(Store.plans(this, d), Store.stepStates(this), Store.latestEntry(this), d, DiaryDay.add(d, 1), now),
         )
     }
 
@@ -292,6 +302,7 @@ class RecapActivity : Activity() {
         } + if (r.idle.isNotEmpty()) "\nIdle times that weren't really idle: Fill." else ""
 
         list.removeAllViews()
+        stepRows(d)
         // The day's rows and its idle stretches, in time order.
         val items: List<Any> = (r.rows.map { it.from to it } + r.idle.map { it.from to it }).sortedBy { it.first }.map { it.second }
         items.forEach { row ->
@@ -318,6 +329,40 @@ class RecapActivity : Activity() {
         if (r.moodMissing && (r.logged || day == base)) moodRow(d)
         if (d.sleep == null && d.bed != null && d.woke != null) sleepRow(d)
         else if (d.sleep != null) list.addView(note(Sleep.text(d.sleep, tz)))
+    }
+
+    // --- Planned steps nobody marked ---
+
+    /** Left as they are, for as long as this screen is open. */
+    private val leftSteps = HashSet<String>()
+
+    private fun stepRows(d: Data) {
+        val open = d.steps.filter { (p, s) -> PlanSteps.ref(p.id, s.key) !in leftSteps }
+        if (open.isEmpty()) return
+        list.addView(label("Planned steps, not marked"))
+        open.forEach { (p, s) ->
+            val ref = PlanSteps.ref(p.id, s.key)
+            list.addView(TextView(this).apply {
+                text = range(s.start, s.end) + " " + s.title
+                textSize = 15f
+                setSingleLine(true)
+                setPadding(dp(4), dp(6), dp(4), dp(2))
+            })
+            val row = WrapLayout(this)
+            row.addView(chip("Done", false) { mark(p, s, ref, skip = false) })
+            row.addView(chip("Skipped", false) { mark(p, s, ref, skip = true) })
+            row.addView(chip("Leave", false) {
+                leftSteps.add(ref)
+                draw()
+            })
+            list.addView(row)
+        }
+        list.addView(label("The day"))
+    }
+
+    private fun mark(p: Plan, s: PlanStep, ref: String, skip: Boolean) = save {
+        val c = Store.markStep(this, p, ref, skip) ?: throw Stale()
+        UndoStep((if (skip) "Skipped " else "Done: ") + s.title, listOf(UndoOp.Unmark(c)))
     }
 
     // --- Sleep: bed __ woke __ ---
@@ -821,6 +866,7 @@ class RecapActivity : Activity() {
                         is UndoOp.RemoveMoment -> (op.wrote != null && Store.momentById(this, op.momentId) == op.wrote).also { same ->
                             if (same) Store.deleteMoment(this, op.momentId, confirmedNote = true)
                         }
+                        is UndoOp.Unmark -> Store.unmarkStep(this, op.change)
                     }
                     if (!done) skipped++
                 }

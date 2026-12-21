@@ -25,6 +25,8 @@ import com.jono.nowwidget.core.FlowSettings
 import com.jono.nowwidget.core.FreeWrite
 import com.jono.nowwidget.core.IDLE
 import com.jono.nowwidget.core.KeywordRule
+import com.jono.nowwidget.core.Plan
+import com.jono.nowwidget.core.PlanSteps
 import com.jono.nowwidget.core.PlannedNudge
 import com.jono.nowwidget.core.DirtyDays
 import com.jono.nowwidget.core.Link
@@ -39,11 +41,14 @@ import com.jono.nowwidget.core.MomentKind
 import com.jono.nowwidget.core.Mentions
 import com.jono.nowwidget.core.Mood
 import com.jono.nowwidget.core.ObsidianDay
+import com.jono.nowwidget.core.ObsidianUri
 import com.jono.nowwidget.core.PALETTE
 import com.jono.nowwidget.core.Recap
 import com.jono.nowwidget.core.RecapSettings
 import com.jono.nowwidget.core.Schema
 import com.jono.nowwidget.core.StartShift
+import com.jono.nowwidget.core.StepState
+import com.jono.nowwidget.core.StepStatus
 import com.jono.nowwidget.core.StoreSql
 import com.jono.nowwidget.core.Span
 import com.jono.nowwidget.core.TagTarget
@@ -54,7 +59,9 @@ import com.jono.nowwidget.core.Reading
 import com.jono.nowwidget.core.Sleep
 import com.jono.nowwidget.core.Tallies
 import com.jono.nowwidget.core.HubDayNotes
+import com.jono.nowwidget.core.HubJson
 import com.jono.nowwidget.core.HubRecords
+import com.jono.nowwidget.core.Json
 import com.jono.nowwidget.core.SleepLine
 import com.jono.nowwidget.core.Tracker
 import com.jono.nowwidget.core.TrackerKind
@@ -63,6 +70,8 @@ import com.jono.nowwidget.core.Trackers
 import com.jono.nowwidget.core.TogglRecordCodec
 import com.jono.nowwidget.core.VaultNote
 import com.jono.nowwidget.core.VaultNotes
+import com.jono.nowwidget.core.WeekNote
+import com.jono.nowwidget.core.WriteReminder
 import com.jono.nowwidget.core.levelFace
 import java.util.Calendar
 import java.util.Locale
@@ -121,6 +130,7 @@ private class Helper(private val app: Context) : SQLiteOpenHelper(app, "now.db",
         if (oldVersion < 7) Schema.upgradeFrom6().forEach { db.execSQL(it) }
         if (oldVersion < 8) Schema.upgradeFrom7().forEach { db.execSQL(it) }
         if (oldVersion < 9) Schema.upgradeFrom8().forEach { db.execSQL(it) }
+        if (oldVersion < 10) Schema.upgradeFrom9().forEach { db.execSQL(it) }
         // Notes already written gain their Sleep / Exercise lines: Store marks them once (see db()).
         if (oldVersion in 1..6) app.getSharedPreferences("now", Context.MODE_PRIVATE).edit().putBoolean(REWRITE_FLAG, true).commit()
     }
@@ -151,6 +161,8 @@ data class VaultMerge(val created: Int, val matched: Int, val removed: Int)
 object Store {
     private const val DOUBLE_TAP_MS = 700L
     private const val OBSIDIAN = "obsidian"
+    /** The weekly list notes written: local_key the note's title, remote_id its file, content_hash what was written. */
+    private const val OBSIDIAN_WEEK = "obsidian-week"
     const val CALENDAR = "calendar"
     /** Records of events left in a calendar that's no longer a log calendar (for "Remove log events from …"). */
     const val CALENDAR_LEFT = "calendar-left"
@@ -559,11 +571,12 @@ object Store {
     /** When you turned everything off; null if something is on. */
     fun idleSince(ctx: Context): Long? = latest(ctx)?.takeIf { it.activityId == IDLE }?.start
 
-    private const val ENTRY_COLS = "id, activity_id, start_ms, context_id, title"
+    private const val ENTRY_COLS = "id, activity_id, start_ms, context_id, title, plan"
 
     private fun readEntry(c: Cursor) = Entry(
         c.getLong(0), c.getLong(1), c.getLong(2), contextId = c.longOrNull(3),
         title = if (c.isNull(4)) null else FreeWrite.clean(c.getString(4)),
+        plan = if (c.isNull(5)) null else c.getString(5).ifEmpty { null },
     )
 
     private fun latest(ctx: Context): Entry? {
@@ -581,7 +594,7 @@ object Store {
             args(e.start, e.start, e.id),
         ).use { c -> if (c.moveToFirst()) readEntry(c) else null }
 
-    private fun insert(ctx: Context, activityId: Long, start: Long, contextId: Long? = null, title: String? = null, atId: Long? = null): Long {
+    private fun insert(ctx: Context, activityId: Long, start: Long, contextId: Long? = null, title: String? = null, atId: Long? = null, plan: String? = null): Long {
         val t = FreeWrite.clean(title)
         val id = db(ctx).insertOrThrow("entry", null, ContentValues().apply {
             if (atId != null) put("id", atId)
@@ -589,6 +602,7 @@ object Store {
             put("start_ms", start)
             if (contextId != null) put("context_id", contextId) else putNull("context_id")
             if (t != null) put("title", t) else putNull("title")
+            if (plan != null) put("plan", plan)
         })
         dirtyAround(ctx, start)
         return id
@@ -597,7 +611,8 @@ object Store {
     /**
      * The one thing the buttons do. The rules are in [LogRules.tap]. Returns the new entry's id
      * when the tap switched to a different activity (that starts the check-in flow); null for
-     * turning off, undoing and the other taps.
+     * turning off, undoing and the other taps. A plan's step that was being done is paused, unless this
+     * puts a mistaken "Doing it" right: then its steps go back to how they were first.
      */
     fun tap(ctx: Context, activityId: Long): Long? {
         val now = System.currentTimeMillis()
@@ -606,6 +621,7 @@ object Store {
         lastTapAt = now
 
         val cur = latest(ctx)
+        val mistake = freshStepStart(ctx, cur, now)
         val action = LogRules.tap(
             latest = cur,
             // A note (or feeling, or reading) on it, or a loose one made in its time (while idle),
@@ -617,9 +633,9 @@ object Store {
             stepMinutes = Prefs.stepMinutes(ctx),
             inheritedContextId = cur?.let { contextBefore(ctx, it) },
             // What the check-in flow put on it by itself isn't something you added.
-            inheritedLinks = cur?.let { inheritedLinks(ctx, it) } ?: emptySet(),
+            inheritedLinks = (cur?.let { inheritedLinks(ctx, it) } ?: emptySet()) + (mistake?.links ?: emptySet()),
         )
-        return when (action) {
+        return tx(ctx) { val made = when (action) {
             is LogRules.Tap.Start -> {
                 val id = insert(ctx, action.activityId, action.at, LogRules.contextForNew(action.activityId, lastContext(ctx)))
                 id.takeIf { action.activityId != IDLE }
@@ -638,9 +654,11 @@ object Store {
                 // mistake (nothing, by the rules, but never lost) lands on it.
                 tx(ctx) {
                     val at = action.startAt
+                    if (mistake != null) putBackSteps(ctx, mistake)
                     val id = if (at != null) {
                         val id = insert(ctx, activityId, at, cur.contextId)
-                        writeLinks(ctx, id, cur.links)
+                        // (Not the people and places a mistaken step brought along.)
+                        writeLinks(ctx, id, cur.links - (mistake?.links ?: emptySet()))
                         // Its extras stay with it too (the new primary isn't one of them).
                         writeExtras(ctx, id, cur.extras - activityId)
                         id
@@ -650,6 +668,8 @@ object Store {
                 }
             }
         }
+        pauseSteps(ctx)
+        made }
     }
 
     // --- Free-written activities (the rules are in core/FreeWrite.kt) ---
@@ -688,7 +708,9 @@ object Store {
         val cat = FreeWrite.category(t, acts, FreeWrite.lastActivityFor(t, uses), Prefs.calRules(ctx), NO_OTHER)
             .let { if (it == NO_OTHER) otherActivity(ctx) else it }
         lastTapAct = -1L
-        return insert(ctx, cat, System.currentTimeMillis(), LogRules.contextForNew(cat, lastContext(ctx)), t)
+        return tx(ctx) {
+            insert(ctx, cat, System.currentTimeMillis(), LogRules.contextForNew(cat, lastContext(ctx)), t).also { pauseSteps(ctx) }
+        }
     }
 
     private const val NO_OTHER = -1L
@@ -737,6 +759,207 @@ object Store {
         }
         starts.distinctBy { DiaryDay.start(it) }.forEach { dirtyAround(ctx, it) }
         return id
+    }
+
+    // --- Backplan plans (the rules are in core/PlanSteps.kt; the records in hub/PROTOCOL.md) ---
+
+    /** Active plans with a deadline after [after] (see [PlanSteps.STALE_MS]). */
+    fun plans(ctx: Context, after: Long): List<Plan> {
+        val out = ArrayList<Plan>()
+        db(ctx).rawQuery(StoreSql.PLANS_ACTIVE, args(after)).use { c ->
+            while (c.moveToNext()) {
+                @Suppress("UNCHECKED_CAST") val r = try {
+                    Json.parse(c.getString(0)) as? Map<String, Any?>
+                } catch (e: IllegalArgumentException) {
+                    null
+                }
+                r?.let { PlanSteps.plan(it) }?.let { out.add(it) }
+            }
+        }
+        return out
+    }
+
+    fun livePlans(ctx: Context, now: Long): List<Plan> = plans(ctx, now - PlanSteps.STALE_MS)
+
+    /** When a plan last came in from the hub; 0 for never. */
+    fun planLastReceived(ctx: Context): Long =
+        db(ctx).rawQuery(StoreSql.PLAN_LAST, null).use { c -> if (c.moveToFirst()) c.longOrNull(0) ?: 0L else 0L }
+
+    private fun readStep(c: Cursor) = StepState(
+        c.getString(0), c.getString(1), c.getString(2), c.longOrNull(3), c.longOrNull(4), c.longOrNull(5), if (c.isNull(6)) null else c.getString(6),
+    )
+
+    /** The progress on every step that has any, by its ref (`<plan id>/<step key>`). */
+    fun stepStates(ctx: Context): Map<String, StepState> {
+        val out = HashMap<String, StepState>()
+        db(ctx).rawQuery(StoreSql.STEPS_ALL, null).use { c -> while (c.moveToNext()) readStep(c).let { out[it.ref] = it } }
+        return out
+    }
+
+    /** The latest entry, idle included: what the step rules go by. */
+    fun latestEntry(ctx: Context): Entry? = latest(ctx)
+
+    /** Writes steps changed here; each goes to the hub with the next sync. */
+    private fun writeSteps(ctx: Context, steps: List<StepState>) {
+        if (steps.isEmpty()) return
+        tx(ctx) { d ->
+            steps.forEach { s ->
+                val gid = HubRecords.stepId(s.plan, s.step)
+                d.execSQL(StoreSql.STEP_ADD, arrayOf<Any>(gid, s.plan, s.step))
+                d.compileStatement(StoreSql.STEP_SET).use { st ->
+                    st.bindAll(s.status, s.started, s.ended, s.entryId, s.entryGid, gid)
+                    st.executeUpdateDelete()
+                }
+            }
+        }
+        HubSync.changed(ctx)
+    }
+
+    /** After a switch: the step being done is paused, unless what's on now is its own entry. */
+    private fun pauseSteps(ctx: Context) = writeSteps(ctx, PlanSteps.pauses(stepStates(ctx), latest(ctx)?.plan))
+
+    /** The "Doing it" that made [cur] less than a minute ago, if a tap now would be putting it right. */
+    private fun freshStepStart(ctx: Context, cur: Entry?, now: Long): PlanSteps.Undo? {
+        if (cur?.plan == null) return null
+        return Prefs.planUndo(ctx)?.takeIf { it.did == PlanSteps.Tap.DO && it.entryId == cur.id && PlanSteps.undoLive(it, cur, now) }
+    }
+
+    private fun putBackSteps(ctx: Context, u: PlanSteps.Undo) = writeSteps(ctx, PlanSteps.undone(u, stepStates(ctx)))
+
+    /**
+     * Doing it: a new entry with the step's title, on the best activity ([PlanSteps.activity]), with
+     * Mom when the step has her lane ([PlanSteps.momLink]) and the last place (the check-in after a
+     * switch has nothing else to ask). The step before it is finished, any other is paused. False
+     * when nothing changed (it's on already, or the plan is gone).
+     */
+    fun startStep(ctx: Context, ref: String, now: Long = System.currentTimeMillis()): Boolean {
+        var undo: PlanSteps.Undo? = null
+        var putRight = false
+        val done = tx(ctx) {
+            val plans = livePlans(ctx, now)
+            val (_, step) = PlanSteps.find(plans, ref) ?: return@tx false
+            var cur = latest(ctx)
+            // "Next" by mistake, then the step before again: the mistake goes, and that one runs on.
+            val mistake = freshStepStart(ctx, cur, now)
+            if (mistake != null && cur != null && mistake.ref != ref && mistake.changes.any { it.before != null && it.after.ref == ref } && !latestHoldsMoments(ctx, cur)) {
+                putBackSteps(ctx, mistake)
+                deleteEntry(ctx, cur.id)
+                cur = latest(ctx)
+                putRight = true
+            }
+            val states = stepStates(ctx)
+            if (cur != null && cur.plan == ref && states[ref]?.status == StepStatus.DOING) return@tx putRight
+            val acts = allActs(ctx)
+            val byTitle = FreeWrite.category(step.title, acts, FreeWrite.lastActivityFor(step.title, titleUses(ctx)), Prefs.calRules(ctx), NO_OTHER)
+                .takeIf { it != NO_OTHER }
+            val act = PlanSteps.activity(step, acts, byTitle) ?: otherActivity(ctx)
+            val id = insert(ctx, act, now, LogRules.contextForNew(act, lastContext(ctx)), step.title, plan = ref)
+            val aliases = vaultAliases(ctx)
+            val all = allLinks(ctx)
+            val mom = PlanSteps.momLink(step, all.map { LinkEntry(it.id, it.title, it.kind, aliases[it.id].orEmpty(), it.uses, it.archived, it.pinned) })
+            val flow = Prefs.flowSettings(ctx)
+            val place = if (!flow.where || !flow.keepDefaults) null else CheckInFlow.defaultPlace(
+                null, lastPlaceBefore(ctx, Entry(id, act, now)), all.filter { it.kind == LinkKind.PLACE && !it.archived }.map { it.id }.toSet(),
+            )
+            val links = setOfNotNull(mom, place)
+            writeLinks(ctx, id, links)
+            val wrote = PlanSteps.start(plans, states, ref, now).map { if (it.ref == ref) it.copy(entryId = id, entryGid = null) else it }
+            writeSteps(ctx, wrote)
+            undo = PlanSteps.Undo(PlanSteps.Tap.DO, ref, now, id, links, wrote.map { PlanSteps.Change(states[it.ref], it) })
+            true
+        }
+        lastTapAct = -1L
+        if (done) Prefs.setPlanUndo(ctx, undo)
+        return done
+    }
+
+    /** Done or [skip]: the step ends; when its own entry is what's on, nothing is on after it. */
+    fun finishStep(ctx: Context, ref: String, skip: Boolean, now: Long = System.currentTimeMillis()): Boolean {
+        var undo: PlanSteps.Undo? = null
+        tx(ctx) {
+            val plans = livePlans(ctx, now)
+            val states = stepStates(ctx)
+            val wrote = (if (skip) PlanSteps.skip(plans, states, ref, now) else PlanSteps.done(plans, states, ref, now)) ?: return@tx
+            writeSteps(ctx, listOf(wrote))
+            val cur = latest(ctx)
+            val idle = if (cur != null && cur.plan == ref && cur.activityId != IDLE) insert(ctx, IDLE, now) else null
+            undo = PlanSteps.Undo(if (skip) PlanSteps.Tap.SKIP else PlanSteps.Tap.DONE, ref, now, idle, emptySet(), listOf(PlanSteps.Change(states[ref], wrote)))
+        }
+        lastTapAct = -1L
+        val u = undo ?: return false
+        Prefs.setPlanUndo(ctx, u)
+        return true
+    }
+
+    /** Takes the last tap on a step back: every step it changed is as it was, and the entry it made is gone. */
+    fun undoStep(ctx: Context, now: Long = System.currentTimeMillis()): Boolean {
+        val u = Prefs.planUndo(ctx) ?: return false
+        val did = tx(ctx) {
+            if (!PlanSteps.undoLive(u, latest(ctx), now)) return@tx false
+            putBackSteps(ctx, u)
+            // Anything put on that entry meanwhile goes on the one that covers its time.
+            u.entryId?.let { deleteEntry(ctx, it) }
+            true
+        }
+        Prefs.setPlanUndo(ctx, null)
+        lastTapAct = -1L
+        return did
+    }
+
+    /** The recap's Done and Skipped, for a step of a day gone by ([plan] may be stale): at the step's own end. Null: marked already. */
+    fun markStep(ctx: Context, plan: Plan, ref: String, skip: Boolean, now: Long = System.currentTimeMillis()): PlanSteps.Change? = tx(ctx) {
+        val states = stepStates(ctx)
+        val at = minOf(now, PlanSteps.find(listOf(plan), ref)?.second?.end ?: now)
+        val wrote = (if (skip) PlanSteps.skip(listOf(plan), states, ref, at) else PlanSteps.done(listOf(plan), states, ref, at)) ?: return@tx null
+        writeSteps(ctx, listOf(wrote))
+        PlanSteps.Change(states[ref], wrote)
+    }
+
+    /** Undoes [markStep], unless the step changed since. */
+    fun unmarkStep(ctx: Context, c: PlanSteps.Change): Boolean = tx(ctx) {
+        val back = PlanSteps.undone(PlanSteps.Undo(PlanSteps.Tap.DONE, c.after.ref, 0L, null, emptySet(), listOf(c)), stepStates(ctx))
+        writeSteps(ctx, back)
+        back.isNotEmpty()
+    }
+
+    // The sync's side.
+
+    /** The version this phone has of a plan or step: (v, dev), and for a step whether a change of ours still has to go out. */
+    fun planVersion(ctx: Context, gid: String): Pair<Long, String>? =
+        db(ctx).rawQuery(StoreSql.PLAN_VERSION, args(gid)).use { c -> if (c.moveToFirst()) c.getLong(0) to c.getString(1) else null }
+
+    fun stepVersion(ctx: Context, gid: String): Triple<Long, String, Boolean>? =
+        db(ctx).rawQuery(StoreSql.STEP_VERSION, args(gid)).use { c -> if (c.moveToFirst()) Triple(c.getLong(0), c.getString(1), c.getInt(2) > 0) else null }
+
+    /** A plan as it came in; [plan] null for a deleted (or unreadable) one, which is only remembered. */
+    fun hubPutPlan(ctx: Context, gid: String, rec: Map<String, Any?>, plan: Plan?, v: Long, dev: String) {
+        val json = if (plan == null) "" else HubJson.write(rec.filterKeys { it != "seq" })
+        db(ctx).execSQL(StoreSql.PLAN_PUT, arrayOf<Any>(gid, json, if (plan?.active == true) 1 else 0, plan?.deadline ?: 0L, v, dev, System.currentTimeMillis()))
+    }
+
+    fun hubPutStep(ctx: Context, s: StepState, v: Long, dev: String) {
+        db(ctx).compileStatement(StoreSql.STEP_TAKE).use { st ->
+            st.bindAll(HubRecords.stepId(s.plan, s.step), s.plan, s.step, s.status, s.started, s.ended, s.entryId, s.entryGid, v, dev)
+            st.executeInsert()
+        }
+    }
+
+    /** A step changed here and not sent yet: its change counter ([gen]) and the version it had. */
+    class StepOut(val gid: String, val state: StepState, val gen: Int, val had: Long)
+
+    fun stepsToSend(ctx: Context): List<StepOut> {
+        val out = ArrayList<StepOut>()
+        db(ctx).rawQuery(StoreSql.STEPS_DIRTY, null).use { c -> while (c.moveToNext()) out.add(StepOut(c.getString(9), readStep(c), c.getInt(7), c.getLong(8))) }
+        return out
+    }
+
+    /** It went out as version [v]; a tap made meanwhile still has to. */
+    fun stepSent(ctx: Context, gid: String, gen: Int, v: Long, dev: String) =
+        db(ctx).execSQL(StoreSql.STEP_SENT, arrayOf<Any>(v, dev, gen, gid))
+
+    /** The hub's re-read fills in the step an entry was made for (an older build left it out). Nothing else about it changed. */
+    fun hubFillEntryPlan(ctx: Context, id: Long, plan: String) {
+        db(ctx).update("entry", ContentValues().apply { put("plan", plan) }, "id=? AND plan IS NULL", args(id))
     }
 
     // --- Ranking people and places by his daily notes (the rules are in core/Mentions.kt) ---
@@ -1613,6 +1836,13 @@ object Store {
     /** The Move activity (the (now) note's Exercise line counts it), or null. */
     fun moveRole(ctx: Context): Long? = roleAct(ctx, allActs(ctx), "role_move_act", MOVE_NAME)
 
+    /** When this evening's first meal ended ([WriteReminder.dinnerEnd]): the Eat activity, or one that counts toward it. */
+    fun dinnerEnd(ctx: Context, now: Long): Long? {
+        val eat = roleAct(ctx, allActs(ctx), "role_eat_act", "Eat") ?: return null
+        val day = DiaryDay.start(now)
+        return WriteReminder.dinnerEnd(dayEntries(ctx, day, DiaryDay.add(day, 1)), Categories.descendants(eat, actParents(ctx)) + eat, day)
+    }
+
     // --- Daylio ---
 
     /**
@@ -2042,7 +2272,23 @@ object Store {
     /** Forget what was written (a different vault, or none): the next write is a full one. */
     fun clearExportState(ctx: Context) {
         db(ctx).execSQL("DELETE FROM export_state WHERE target = ?", arrayOf<Any>(OBSIDIAN))
+        db(ctx).execSQL("DELETE FROM export_state WHERE target = ?", arrayOf<Any>(OBSIDIAN_WEEK))
     }
+
+    /** What the phone last wrote as a week's list note, by the note's title (core/WeekNote.kt). */
+    class WeekLedger(private val ctx: Context) : WeekNote.Ledger {
+        override fun hash(title: String): String? =
+            db(ctx).rawQuery(StoreSql.HASH_OF_DAY, args(OBSIDIAN_WEEK, title)).use { c -> if (c.moveToFirst()) c.getString(0) else null }
+        override fun docId(title: String): String? =
+            db(ctx).rawQuery(StoreSql.REMOTE_OF_DAY, args(OBSIDIAN_WEEK, title)).use { c -> if (c.moveToFirst()) c.getString(0) else null }
+        override fun save(title: String, docId: String, hash: String) =
+            db(ctx).execSQL(StoreSql.SAVE_HASH, arrayOf<Any>(OBSIDIAN_WEEK, title, docId, hash, System.currentTimeMillis()))
+    }
+
+    /** His dated daily notes the vault scan knows, and his weekly ones (`2026-W51`). */
+    fun dayNoteFiles(ctx: Context): List<ObsidianUri.Note> = dayNoteCache(ctx).map { (id, n) -> ObsidianUri.Note(id, n.first) }
+    fun weekNoteFiles(ctx: Context): List<ObsidianUri.Note> =
+        vaultCache(ctx).values.filter { WeekNote.isHisTitle(it.title) }.map { ObsidianUri.Note(it.docId, it.name) }
 
     /** The note on entry [entryId] (its description, see core/EntryNote.kt); imported moments never count. */
     fun mainNote(ctx: Context, entryId: Long): Moment? {
@@ -2363,6 +2609,8 @@ object Store {
             d.execSQL("DELETE FROM export_day WHERE target = ?", arrayOf<Any>(HUB))
             d.execSQL("DELETE FROM export_state WHERE target = ?", arrayOf<Any>(HUB_NOTE))
             d.execSQL("UPDATE export_state SET remote_id = '' WHERE target = ?", arrayOf<Any>(HUB_NOTE_LEFT))
+            d.execSQL(StoreSql.PLANS_UNSENT)
+            d.execSQL(StoreSql.STEPS_UNSENT)
         }
     }
 
@@ -2421,15 +2669,18 @@ object Store {
      */
     fun hubPutEntry(
         ctx: Context, id: Long?, activityId: Long, start: Long, links: Set<Long>, contextId: Long?, title: String?, extras: Set<Long>,
-        atId: Boolean = false,
+        atId: Boolean = false, plan: String? = null,
     ): Long {
         if (id != null && startOf(ctx, id) != null) {
-            updateEntry(ctx, id, activityId, start, links, contextId, title, extras)
+            tx(ctx) { d ->
+                updateEntry(ctx, id, activityId, start, links, contextId, title, extras)
+                d.update("entry", ContentValues().apply { if (plan != null) put("plan", plan) else putNull("plan") }, "id=?", args(id))
+            }
             return id
         }
         return tx(ctx) {
             // A restore puts the adopted device's entry back at its own row id ([HubRestore]).
-            val nid = insert(ctx, activityId, start, contextId, title, if (atId) id else null)
+            val nid = insert(ctx, activityId, start, contextId, title, if (atId) id else null, plan)
             writeLinks(ctx, nid, links)
             writeExtras(ctx, nid, extras - activityId)
             nid
@@ -2711,6 +2962,14 @@ object Store {
 
 object Prefs {
     private fun p(ctx: Context) = ctx.getSharedPreferences("now", Context.MODE_PRIVATE)
+
+    /** The last tap on a plan's step, while it can be undone; the step "Something else" hides; and whether titles show on the lock screen. */
+    fun planUndo(ctx: Context): PlanSteps.Undo? = PlanSteps.Undo.decode(p(ctx).getString("plan_undo", null))
+    fun setPlanUndo(ctx: Context, u: PlanSteps.Undo?) = p(ctx).edit().putString("plan_undo", u?.encode()).commit().let { }
+    fun planHush(ctx: Context): String? = p(ctx).getString("plan_hush", null)
+    fun setPlanHush(ctx: Context, key: String?) = p(ctx).edit().putString("plan_hush", key).commit().let { }
+    fun planTitlesOnLock(ctx: Context): Boolean = p(ctx).getBoolean("plan_titles_lock", false)
+    fun setPlanTitlesOnLock(ctx: Context, on: Boolean) = p(ctx).edit().putBoolean("plan_titles_lock", on).apply()
 
     fun lockNotification(ctx: Context): Boolean = p(ctx).getBoolean("notif", true)
     fun setLockNotification(ctx: Context, on: Boolean) = p(ctx).edit().putBoolean("notif", on).apply()

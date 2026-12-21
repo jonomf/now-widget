@@ -20,6 +20,9 @@ object HubRecords {
     const val TRACKER = 'k'
     /** A rendered (now) note for the PC to write into the vault (see [dayNote]). */
     const val DAY = 'd'
+    /** A Backplan plan and the progress on one of its steps (see [PlanSteps]): their ids aren't a device's. */
+    const val PLAN = 'p'
+    const val STEP = 's'
 
     fun kindOf(letter: Char): String = when (letter) {
         ACT -> "act"
@@ -30,6 +33,8 @@ object HubRecords {
         MOMENT -> "moment"
         TRACKER -> "tracker"
         DAY -> "day"
+        PLAN -> "plan"
+        STEP -> "step"
         else -> throw IllegalArgumentException("letter $letter")
     }
 
@@ -42,6 +47,8 @@ object HubRecords {
         "moment" -> MOMENT
         "tracker" -> TRACKER
         "day" -> DAY
+        "plan" -> PLAN
+        "step" -> STEP
         else -> null
     }
 
@@ -100,13 +107,39 @@ object HubRecords {
         "archived" to t.archived, "preset" to t.preset,
     )
 
-    /** An entry: ids of other records are already global ([act] is [IDLE] for doing nothing). */
-    fun entry(gid: String, start: Long, act: String, links: Collection<String>, ctx: String?, title: String?, extras: Collection<String>): Map<String, Any?> =
-        mapOf(
+    /**
+     * An entry: ids of other records are already global ([act] is [IDLE] for doing nothing). [plan]
+     * (`<plan id>/<step key>`) is written only for an entry made for a plan's step, so every other
+     * entry has exactly the record (and hash) it had before plans.
+     */
+    fun entry(
+        gid: String, start: Long, act: String, links: Collection<String>, ctx: String?, title: String?, extras: Collection<String>,
+        plan: String? = null,
+    ): Map<String, Any?> {
+        val base = mapOf(
             "k" to "entry", "id" to gid, "act" to act, "start" to start,
             "links" to links.distinct().sorted(), "ctx" to ctx, "title" to title,
             "extras" to extras.filter { it != act }.distinct().sorted(),
         )
+        return if (plan.isNullOrEmpty()) base else base + ("plan" to plan)
+    }
+
+    private const val PLAN_PREFIX = "backplan:p:"
+    private const val STEP_PREFIX = "backplan:s:"
+
+    /** A plan record's plan id, or null when [gid] isn't a plan's. */
+    fun planOf(gid: String): String? = gid.takeIf { it.startsWith(PLAN_PREFIX) }?.substring(PLAN_PREFIX.length)?.takeIf { it.isNotEmpty() }
+
+    /** The id of the progress on a step: the same from every device, so the newest version replaces it. */
+    fun stepId(plan: String, step: String): String = "$STEP_PREFIX$plan/$step"
+
+    fun isStep(gid: String): Boolean = gid.startsWith(STEP_PREFIX)
+
+    /** Progress on a plan's step; [entry] the global id of the entry it was logged as, or null. */
+    fun step(s: StepState, entry: String?): Map<String, Any?> = mapOf(
+        "k" to "step", "id" to stepId(s.plan, s.step), "plan" to s.plan, "step" to s.step, "status" to s.status,
+        "started" to s.started, "ended" to s.ended, "entry" to entry,
+    )
 
     /**
      * A note, feeling or tracker reading. A reading also has `tracker` (its tracker's id), `value`

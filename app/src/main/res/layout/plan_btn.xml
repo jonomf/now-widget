@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- A plan step's button in a row that shares the width. -->
+<TextView xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@+id/flow_btn"
+    style="@style/FlowButton"
+    android:layout_width="0dp"
+    android:layout_height="match_parent"
+    android:layout_weight="1"
+    android:textSize="12sp" />

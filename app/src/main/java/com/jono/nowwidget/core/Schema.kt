@@ -25,9 +25,11 @@ package com.jono.nowwidget.core
  * Version 9 is one new table, `activity_parent`: which activities each activity counts toward
  * (categories, see core/Categories.kt). Nothing that exists changes, and no rows are seeded: he sets
  * them up himself. "Show a button" was there from version 1 (`activity.show_btn`).
+ * Version 10 is Backplan plans: one nullable column, `entry.plan` (the plan step an entry was made
+ * for; every existing row keeps NULL), and two new tables, `plan` and `plan_step`.
  */
 object Schema {
-    const val VERSION = 9
+    const val VERSION = 10
 
     /**
      * The version 1 tables as version 2 has them: build 6's DDL, plus entry.context_id at the end
@@ -142,6 +144,22 @@ object Schema {
     )
     // END NEW_IN_V9
 
+    /**
+     * Version 10: Backplan plans (hub kinds `plan` and `step`, see core/PlanSteps.kt). `plan` keeps each
+     * record as it came ([json]) with its version, and what's needed to find the live ones; a deleted
+     * one keeps its row, so an older version can't bring it back. `plan_step` is the progress on
+     * one step: [entry_id] the entry here, [entry_gid] the hub's name for it, [dirty] counts the
+     * changes made here since it was last sent (0: nothing to send), [v] and [dev] the version it has.
+     */
+    // BEGIN NEW_IN_V10
+    val NEW_IN_V10: List<String> = listOf(
+        "ALTER TABLE entry ADD COLUMN plan TEXT",
+        "CREATE TABLE plan (gid TEXT PRIMARY KEY NOT NULL, json TEXT NOT NULL, active INTEGER NOT NULL DEFAULT 0, deadline INTEGER NOT NULL DEFAULT 0, v INTEGER NOT NULL DEFAULT 0, dev TEXT NOT NULL DEFAULT '', received INTEGER NOT NULL DEFAULT 0)",
+        "CREATE TABLE plan_step (gid TEXT PRIMARY KEY NOT NULL, plan TEXT NOT NULL, step TEXT NOT NULL, status TEXT NOT NULL, started INTEGER, ended INTEGER, entry_id INTEGER, entry_gid TEXT, v INTEGER NOT NULL DEFAULT 0, dev TEXT NOT NULL DEFAULT '', dirty INTEGER NOT NULL DEFAULT 0)",
+        "CREATE INDEX plan_step_plan ON plan_step (plan)",
+    )
+    // END NEW_IN_V10
+
     /** The presets, on a fresh install and on the upgrade to 7 alike (editable and removable like any). */
     // BEGIN SEED_TRACKERS
     val SEED_TRACKERS: List<String> = listOf(
@@ -191,7 +209,7 @@ object Schema {
     // END UPGRADE_1_2
 
     /** Everything a fresh install runs (activities are seeded separately, with colors). */
-    fun create(): List<String> = BASE + NEW_IN_V2 + NEW_IN_V3 + NEW_IN_V4 + NEW_IN_V5 + NEW_IN_V6 + NEW_IN_V7 + NEW_IN_V9 + SEED_MOODS + SEED_TRACKERS + SEED_TRACKERS_V8
+    fun create(): List<String> = BASE + NEW_IN_V2 + NEW_IN_V3 + NEW_IN_V4 + NEW_IN_V5 + NEW_IN_V6 + NEW_IN_V7 + NEW_IN_V9 + NEW_IN_V10 + SEED_MOODS + SEED_TRACKERS + SEED_TRACKERS_V8
 
     /** Version 1 to 2, in order. The helper runs this, then [upgradeFrom2], inside one transaction. */
     fun upgradeFrom1(): List<String> = NEW_IN_V2 + SEED_MOODS + UPGRADE_1_2
@@ -216,4 +234,7 @@ object Schema {
 
     /** Version 8 to 9. */
     fun upgradeFrom8(): List<String> = NEW_IN_V9
+
+    /** Version 9 to 10. */
+    fun upgradeFrom9(): List<String> = NEW_IN_V10
 }

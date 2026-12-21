@@ -81,6 +81,15 @@
             android:textSize="15sp" />
     </LinearLayout>
 
+    <!-- The step of a Backplan plan that's due or being done, before everything else. -->
+    <LinearLayout
+        android:id="@+id/plan_box"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="4dp"
+        android:orientation="vertical"
+        android:visibility="gone" />
+
     <!-- Start-time chips: in the check-in flow's first step, and always in the expand panel. -->
     <LinearLayout
         android:id="@+id/started_box"

@@ -9,6 +9,7 @@ import android.content.Intent
 import android.net.Uri
 import com.jono.nowwidget.core.FlowStep
 import com.jono.nowwidget.core.FlowTap
+import com.jono.nowwidget.core.PlanSteps
 
 class NowWidget : AppWidgetProvider() {
 
@@ -45,6 +46,14 @@ class NowWidget : AppWidgetProvider() {
                 parseFlow(intent.data)?.let { (step, tap) -> CheckIn.tap(ctx, tap, step) }
                 WidgetRenderer.refresh(ctx)
             }
+            // A plan step's button: now://plan/<tap>/<plan id>/<step key> (the last two one encoded part).
+            ACTION_PLAN -> {
+                val seg = intent.data?.pathSegments
+                val tap = PlanSteps.Tap.values().firstOrNull { it.name == seg?.getOrNull(0) }
+                val ref = seg?.getOrNull(1)
+                if (tap != null && ref != null) PlanControls.tap(ctx, tap, ref)
+                WidgetRenderer.refresh(ctx)
+            }
             // Person chips from build 6 used ACTION_PERSON; people kept their ids as links.
             ACTION_LINK, ACTION_PERSON -> if (id != null) {
                 Store.toggleLink(ctx, id)
@@ -63,6 +72,7 @@ class NowWidget : AppWidgetProvider() {
         private const val ACTION_DISMISSED = "com.jono.nowwidget.DISMISSED"
         private const val ACTION_FLOW = "com.jono.nowwidget.FLOW"
         private const val ACTION_SHIFT = "com.jono.nowwidget.SHIFT"
+        private const val ACTION_PLAN = "com.jono.nowwidget.PLAN"
 
         private fun broadcast(ctx: Context, action: String, uri: String): PendingIntent =
             PendingIntent.getBroadcast(
@@ -78,6 +88,10 @@ class NowWidget : AppWidgetProvider() {
         /** A start-time chip for entry [entryId]: minutes ("-30", "5"), "undo" or "now". */
         fun shiftIntent(ctx: Context, entryId: Long, what: String) =
             broadcast(ctx, ACTION_SHIFT, "now://shift/$entryId/$what")
+
+        /** A button for a plan's step. */
+        fun planIntent(ctx: Context, tap: PlanSteps.Tap, ref: String) =
+            broadcast(ctx, ACTION_PLAN, "now://plan/${tap.name}/${Uri.encode(ref)}")
 
         /** A check-in flow chip or button, drawn for [step]: now://flow/<step>/<key>/<id>. */
         fun flowIntent(ctx: Context, step: FlowStep, key: String, id: Long) =

@@ -260,5 +260,35 @@ object StoreSql {
 
     /** 1 when the log has any entry or moment (a restore is only for an empty one). */
     const val LOG_ANY = "SELECT EXISTS (SELECT 1 FROM entry) OR EXISTS (SELECT 1 FROM moment)"
+
+    // Backplan plans and their steps (schema v10; core/PlanSteps.kt).
+
+    /** A plan taken in from the hub: gid, json, active, deadline, v, dev, received. */
+    const val PLAN_PUT = "INSERT OR REPLACE INTO plan (gid, json, active, deadline, v, dev, received) VALUES (?, ?, ?, ?, ?, ?, ?)"
+    const val PLAN_VERSION = "SELECT v, dev FROM plan WHERE gid = ?"
+    /** Active plans whose deadline is after a time (the stale limit, or a day being recapped). */
+    const val PLANS_ACTIVE = "SELECT json FROM plan WHERE active = 1 AND deadline > ? ORDER BY deadline, gid"
+    /** When the last plan record came in (NULL: never). */
+    const val PLAN_LAST = "SELECT MAX(received) FROM plan"
+
+    const val STEP_VERSION = "SELECT v, dev, dirty FROM plan_step WHERE gid = ?"
+    /** Every step with progress: of any plan, since only one may be being done across all of them. */
+    const val STEPS_ALL = "SELECT plan, step, status, started, ended, entry_id, entry_gid FROM plan_step"
+    /** Steps changed here and not sent yet, with their change counter and the version they had. */
+    const val STEPS_DIRTY = "SELECT plan, step, status, started, ended, entry_id, entry_gid, dirty, v, gid FROM plan_step WHERE dirty > 0 ORDER BY gid"
+
+    /** A step's record from the hub (nothing of ours is left to send): gid, plan, step, status, started, ended, entry_id, entry_gid, v, dev. */
+    const val STEP_TAKE = "INSERT OR REPLACE INTO plan_step (gid, plan, step, status, started, ended, entry_id, entry_gid, v, dev, dirty) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0)"
+
+    /** A step changed here (after STEP_ADD made its row if it had none): status, started, ended, entry_id, entry_gid, gid. */
+    const val STEP_ADD = "INSERT OR IGNORE INTO plan_step (gid, plan, step, status) VALUES (?, ?, ?, 'todo')"
+    const val STEP_SET = "UPDATE plan_step SET status = ?, started = ?, ended = ?, entry_id = ?, entry_gid = ?, dirty = dirty + 1 WHERE gid = ?"
+
+    /** A step was sent as version v by dev; it's clean only if it wasn't changed since it was read at that counter (v, dev, counter, gid). */
+    const val STEP_SENT = "UPDATE plan_step SET v = ?, dev = ?, dirty = CASE WHEN dirty = ? THEN 0 ELSE dirty END WHERE gid = ?"
+
+    /** A different hub: nothing of these was sent to it or taken from it yet. */
+    const val PLANS_UNSENT = "UPDATE plan SET v = 0, dev = ''"
+    const val STEPS_UNSENT = "UPDATE plan_step SET v = 0, dev = '', dirty = dirty + 1"
     // END STORE_SQL
 }

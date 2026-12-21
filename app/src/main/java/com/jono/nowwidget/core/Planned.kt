@@ -1,7 +1,7 @@
 package com.jono.nowwidget.core
 
-/** A planned event from one of the area calendars (read-only). [calendarId] is its area. */
-data class PlannedEvent(val title: String, val calendarId: Long, val from: Long, val to: Long)
+/** A planned event from one of the area calendars (read-only). [calendarId] is its area; [plan] the Backplan plan it was made for, if any. */
+data class PlannedEvent(val title: String, val calendarId: Long, val from: Long, val to: Long, val plan: String? = null)
 
 /** A stretch of what actually happened, with the area its activity's group maps to (null: none). */
 data class AreaSpan(val area: Long?, val from: Long, val to: Long)

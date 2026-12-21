@@ -1,12 +1,13 @@
 #!/usr/bin/env python3
-"""Proves the database upgrades (v1, v2, v3, v4, v5, v6, v7 and v8 → v9) off the phone, with python's sqlite3.
+"""Proves the database upgrades (v1 to v9 → v10) off the phone, with python's sqlite3.
 
 - Builds a v1 database from the exact DDL build 6's Store.kt ran (commit 79494ee), a v2
   database from the exact DDL Phase 1 shipped (commit ab008e3), and a v3 database from the DDL
   builds 7–13 shipped (commit 9f42606), a v4 database (v3 plus entry.title, commit 70632ca) and a
   v5 database (v4 plus the mention index, commit 6a6e610) and a v6 database (v5 plus
   entry_activity, commit cd73b45) and a v7 database (v6 plus trackers, commit 40214a5), all pasted below,
-  and a v8 database (v7 plus the four presets build 26 seeded, commit 48dfb3d's SEED_TRACKERS_V8, pasted below).
+  and a v8 database (v7 plus the four presets build 26 seeded, commit 48dfb3d's SEED_TRACKERS_V8, pasted below)
+  and a v9 database (v8 plus activity_parent, NEW_IN_V9 as main ships it, pasted below).
 - Fills them with realistic rows.
 - Applies the upgrade SQL read straight out of core/Schema.kt (not retyped), the way
   SQLiteOpenHelper does: in one transaction that also sets user_version. Which lists run for
@@ -151,6 +152,13 @@ V8_SEED = [
 # What version 9 adds: one table (activity categories) and its primary key's auto-index.
 NEW_V9 = ['schema:activity_parent', 'rows:activity_parent', 'schema:sqlite_autoindex_activity_parent_1']
 
+# Version 9 as builds from the categories one on shipped it: v8 plus Schema.kt NEW_IN_V9, verbatim.
+V9_NEW = ["CREATE TABLE activity_parent (child_id INTEGER NOT NULL, parent_id INTEGER NOT NULL, PRIMARY KEY (child_id, parent_id))"]
+
+# What version 10 adds beside the entry.plan column: Backplan plans and the progress on their steps.
+NEW_V10 = ['schema:plan', 'rows:plan', 'schema:sqlite_autoindex_plan_1',
+           'schema:plan_step', 'rows:plan_step', 'schema:sqlite_autoindex_plan_step_1', 'schema:plan_step_plan']
+
 # Keys of dump() that v7 changes in place on an old database: moment gains three columns, and the
 # tracker seed adds a row to sqlite_sequence. check_v7_changes looks at them instead.
 V7_CHANGED = ('schema:moment', 'rows:moment', 'rows:sqlite_sequence')
@@ -206,7 +214,7 @@ def upgrade_statements(old_version):
     """What Store.kt's onUpgrade runs for a database at old_version: the same gates, same order."""
     store = open(os.path.join(REPO, 'app/src/main/java/com/jono/nowwidget/Store.kt'), encoding='utf-8').read()
     gates = re.findall(r'if \(oldVersion < (\d+)\) Schema\.(\w+)\(\)\.forEach', store)
-    assert gates == [('2', 'upgradeFrom1'), ('3', 'upgradeFrom2'), ('4', 'upgradeFrom3'), ('5', 'upgradeFrom4'), ('6', 'upgradeFrom5'), ('7', 'upgradeFrom6'), ('8', 'upgradeFrom7'), ('9', 'upgradeFrom8')], 'onUpgrade in Store.kt changed: ' + str(gates)
+    assert gates == [('2', 'upgradeFrom1'), ('3', 'upgradeFrom2'), ('4', 'upgradeFrom3'), ('5', 'upgradeFrom4'), ('6', 'upgradeFrom5'), ('7', 'upgradeFrom6'), ('8', 'upgradeFrom7'), ('9', 'upgradeFrom8'), ('10', 'upgradeFrom9')], 'onUpgrade in Store.kt changed: ' + str(gates)
     out = []
     for below, fn in gates:
         if old_version < int(below):
@@ -285,7 +293,7 @@ def open_helper(db, fail_after=None):
     v = db.execute('PRAGMA user_version').fetchone()[0]
     if v == version:
         return 'nothing to do'
-    assert v in (1, 2, 3, 4, 5, 6, 7, 8), v
+    assert v in (1, 2, 3, 4, 5, 6, 7, 8, 9), v
     db.execute('BEGIN')
     try:
         stmts = upgrade_statements(v)
@@ -442,6 +450,51 @@ def make_v8(path):
     return db
 
 
+def make_v9(path):
+    """A version 9 database: the v8 rows, plus what activities count toward, and hub records of an entry and a note."""
+    if os.path.exists(path):
+        os.remove(path)
+    db = make_v8(path)
+    db.execute('BEGIN')
+    for s in V9_NEW:
+        db.execute(s)
+    db.execute('COMMIT')
+    db.execute('INSERT INTO activity_parent (child_id, parent_id) VALUES (6, 5), (3, 5)')
+    db.execute("INSERT INTO export_state (target, local_key, remote_id, content_hash, synced_at) VALUES ('hub', 'ph-abc123:e:2', 'e:2:2024-11-7', '0123456789abcdef0123456789abcdef', 8), ('hub', 'pc-abc123:e:x', 'e:3:2024-11-7', 'fedcba9876543210fedcba9876543210', 9)")
+    db.execute('PRAGMA user_version = 9')
+    return db
+
+
+def before_v10(d, label):
+    """A dump() after the upgrade with version 10's own changes checked and taken out, so the rest can
+    be compared with what the older version had: entry gains a last column `plan`, NULL on every
+    row, and there are two new empty tables."""
+    out = {k: v for k, v in d.items() if k not in NEW_V10}
+    check(set(NEW_V10) <= set(d), f'{label}: plan and plan_step are there')
+    check(d.get('rows:plan') == [] and d.get('rows:plan_step') == [], f'{label}: plan and plan_step start empty')
+    check(out['schema:entry'].endswith(', plan TEXT)'), f'{label}: entry.plan is the last column: {out["schema:entry"]}')
+    check(all(r[-1] is None for r in out['rows:entry']), f'{label}: old entries belong to no plan')
+    out['schema:entry'] = out['schema:entry'][:-len(', plan TEXT)')] + ')'
+    out['rows:entry'] = [r[:-1] for r in out['rows:entry']]
+    return out
+
+
+def check_v10_tables(db, label):
+    """The plan tables take what the hub sends and what taps write (StoreSql's shapes): one row per id, defaults for the rest."""
+    db.execute("INSERT OR REPLACE INTO plan (gid, json, active, deadline, v, dev, received) VALUES ('backplan:p:x', '{}', 1, 5, 1, 'bp-abc123', 1)")
+    db.execute("INSERT OR REPLACE INTO plan (gid, json, active, deadline, v, dev, received) VALUES ('backplan:p:x', '{}', 0, 6, 2, 'bp-abc123', 2)")
+    check(rows(db, 'SELECT gid, active, deadline, v FROM plan') == [('backplan:p:x', 0, 6, 2)], f'{label}: a newer plan replaces it')
+    db.execute("INSERT OR IGNORE INTO plan_step (gid, plan, step, status) VALUES ('backplan:s:x/a', 'x', 'a', 'todo')")
+    db.execute("INSERT OR IGNORE INTO plan_step (gid, plan, step, status) VALUES ('backplan:s:x/a', 'x', 'a', 'done')")
+    check(rows(db, 'SELECT gid, plan, step, status, started, ended, entry_id, entry_gid, v, dev, dirty FROM plan_step') ==
+          [('backplan:s:x/a', 'x', 'a', 'todo', None, None, None, None, 0, '', 0)], f'{label}: one row per step, empty but for its status')
+    db.execute("INSERT INTO entry (activity_id, start_ms, title, plan) VALUES (1, 9, 'Pack', 'x/a')")
+    check(rows(db, 'SELECT title, plan FROM entry WHERE start_ms = 9') == [('Pack', 'x/a')], f'{label}: an entry keeps its step')
+    db.execute('DELETE FROM entry WHERE start_ms = 9')
+    db.execute('DELETE FROM plan')
+    db.execute('DELETE FROM plan_step')
+
+
 def check_v9_table(db, label):
     """activity_parent starts empty (nothing seeded, even with Bike and Exercise there), takes several
     parents per activity and several children per parent, once each, keyed (child, parent)."""
@@ -523,9 +576,10 @@ def strip_title(rows_):
 
 
 def check_title_column(db, label):
-    """entry.title is a nullable TEXT column at the end, NULL on every old row, and takes free text."""
+    """entry.title is a nullable TEXT column (before v10's plan), NULL on every old row, and takes free text."""
     cols = rows(db, 'PRAGMA table_info(entry)')
-    check(cols[-1][1:] == ('title', 'TEXT', 0, None, 0), f'{label}: entry.title is the last, nullable TEXT column: {cols[-1]}')
+    check(cols[-2][1:] == ('title', 'TEXT', 0, None, 0), f'{label}: entry.title is a nullable TEXT column: {cols[-2]}')
+    check(cols[-1][1:] == ('plan', 'TEXT', 0, None, 0), f'{label}: entry.plan is the last, nullable TEXT column: {cols[-1]}')
     check(rows(db, 'SELECT COUNT(*) FROM entry WHERE title IS NOT NULL') == [(0,)], f'{label}: old entries have no title')
     db.execute("INSERT INTO entry (activity_id, start_ms, title) VALUES (1, 9, 'fixing the bike, \"properly\"')")
     check(rows(db, 'SELECT title FROM entry WHERE start_ms = 9') == [('fixing the bike, "properly"',)], f'{label}: title stores free text')
@@ -600,7 +654,7 @@ def main():
     tmp = '/tmp/now-migration-test'
     os.makedirs(tmp, exist_ok=True)
     version = schema_version()
-    check(version == 9, f'Schema.VERSION is {version}')
+    check(version == 10, f'Schema.VERSION is {version}')
     up1 = upgrade_statements(1)
     up2 = upgrade_statements(2)
     up3 = upgrade_statements(3)
@@ -609,18 +663,20 @@ def main():
     up6 = upgrade_statements(6)
     up7 = upgrade_statements(7)
     up8 = upgrade_statements(8)
-    s8 = statements('upgradeFrom8')
+    up9 = upgrade_statements(9)
+    s9 = statements('upgradeFrom9')
+    s8 = statements('upgradeFrom8') + s9
     s7 = statements('upgradeFrom7') + s8
     s6 = statements('upgradeFrom6') + s7
     s5 = statements('upgradeFrom5') + s6
     s4 = statements('upgradeFrom4') + s5
-    check(up8 == s8 and up7 == s7 and up6 == s6 and up5 == s5 and up4 == s4 and
+    check(up9 == s9 and up8 == s8 and up7 == s7 and up6 == s6 and up5 == s5 and up4 == s4 and
           up3 == statements('upgradeFrom3') + s4 and
           up2 == statements('upgradeFrom2') + statements('upgradeFrom3') + s4 and
           up1 == statements('upgradeFrom1') + statements('upgradeFrom2') + statements('upgradeFrom3') + s4,
-          'v1 runs all eight upgrade lists in order, v2 the last seven, v3 the last six, v4 the last five, v5 the last four, v6 the last three, v7 the last two, v8 only the last')
+          'v1 runs all nine upgrade lists in order, v2 the last eight, and so on; v9 only the last')
     print(f'v1 DDL: {len(v1_ddl())} statements (build 6); v2 DDL: {len(V2_DDL)}; v3 DDL: {len(V3_DDL)}; v4 DDL: {len(V4_DDL)}; '
-          f'upgrade from v1: {len(up1)} statements; from v2: {len(up2)}; from v3: {len(up3)}; from v4: {len(up4)}; from v5: {len(up5)}; from v6: {len(up6)}; from v7: {len(up7)}; from v8: {len(up8)}')
+          f'upgrade from v1: {len(up1)} statements; from v2: {len(up2)}; from v3: {len(up3)}; from v4: {len(up4)}; from v5: {len(up5)}; from v6: {len(up6)}; from v7: {len(up7)}; from v8: {len(up8)}; from v9: {len(up9)}')
 
     # === From v1 (build 6) ===
 
@@ -681,7 +737,7 @@ def main():
     check(dump(db) == after, 'a forced second upgrade rolled back cleanly (no duplicates)')
 
     # 4. The upgraded schema equals a fresh install.
-    fresh = check_fresh_equals(db, 'v1→v9')
+    fresh = check_fresh_equals(db, 'v1→v10')
     v1 = make_v1(tmp + '/v1-auto.db')
     for t in ('activity', 'person', 'entry'):
         sql = v1.execute("SELECT sql FROM sqlite_master WHERE name=?", (t,)).fetchone()[0]
@@ -706,7 +762,7 @@ def main():
     n_tables_before = len([k for k in before if k.startswith('rows:')])
     check(open_helper(db) == 'upgraded', 'v2 upgrade ran')
     check(db.execute('PRAGMA user_version').fetchone()[0] == version, f'v2: user_version is {version}')
-    after = dump(db)
+    after = before_v10(dump(db), 'v2')
     # Every v2 table has exactly the rows and schema it had; only the new tables, the new
     # entry.title column (NULL on every row) and user_version differ.
     for k, v in before.items():
@@ -737,7 +793,7 @@ def main():
     except sqlite3.OperationalError:
         db.execute('ROLLBACK')
     check(dump(db) == after2, 'v2: a forced second upgrade rolled back cleanly')
-    fresh2 = check_fresh_equals(db, 'v2→v9')
+    fresh2 = check_fresh_equals(db, 'v2→v10')
     # The dirty flag and hash the export keeps survive, so Phase 2 doesn't rewrite what it already wrote.
     check(rows(db, "SELECT local_key, content_hash FROM export_state") == [('2025-4-9', 'abc')], 'v2: export_state kept')
     check(rows(db, "SELECT day, dirty FROM export_day ORDER BY day") == [('2025-4-8', 0), ('2025-4-9', 1)], 'v2: export_day kept')
@@ -753,7 +809,7 @@ def main():
     before = dump(db)
     check(open_helper(db) == 'upgraded', 'v3 upgrade ran')
     check(db.execute('PRAGMA user_version').fetchone()[0] == version, f'v3: user_version is {version}')
-    after = dump(db)
+    after = before_v10(dump(db), 'v3')
     for k, v in before.items():
         if k in ('user_version', 'schema:entry', 'rows:entry') + V7_CHANGED:
             continue
@@ -776,10 +832,10 @@ def main():
     except sqlite3.OperationalError:
         db.execute('ROLLBACK')
     check(dump(db) == after3, 'v3: a forced second upgrade rolled back cleanly')
-    fresh3 = check_fresh_equals(db, 'v3→v9')
+    fresh3 = check_fresh_equals(db, 'v3→v10')
     check_title_column(db, 'v3→v4')
     check_title_column(fresh3, 'fresh v5')
-    check_v5_tables(db, 'v3→v9')
+    check_v5_tables(db, 'v3→v10')
     db.close()
     fresh3.close()
 
@@ -791,7 +847,7 @@ def main():
     before = dump(db)
     check(open_helper(db) == 'upgraded', 'v4 upgrade ran')
     check(db.execute('PRAGMA user_version').fetchone()[0] == version, f'v4: user_version is {version}')
-    after = dump(db)
+    after = before_v10(dump(db), 'v4')
     for k, v in before.items():
         if k in ('user_version',) + V7_CHANGED:
             continue
@@ -811,8 +867,8 @@ def main():
     except sqlite3.OperationalError:
         db.execute('ROLLBACK')
     check(dump(db) == after4, 'v4: a forced second upgrade rolled back cleanly')
-    fresh4 = check_fresh_equals(db, 'v4→v9')
-    check_v5_tables(db, 'v4→v9')
+    fresh4 = check_fresh_equals(db, 'v4→v10')
+    check_v5_tables(db, 'v4→v10')
     check_v5_tables(fresh4, 'fresh v7')
     db.close()
     fresh4.close()
@@ -825,7 +881,7 @@ def main():
     before = dump(db)
     check(open_helper(db) == 'upgraded', 'v5 upgrade ran')
     check(db.execute('PRAGMA user_version').fetchone()[0] == version, f'v5: user_version is {version}')
-    after = dump(db)
+    after = before_v10(dump(db), 'v5')
     for k, v in before.items():
         if k in ('user_version',) + V7_CHANGED:
             continue
@@ -846,8 +902,8 @@ def main():
     except sqlite3.OperationalError:
         db.execute('ROLLBACK')
     check(dump(db) == after5, 'v5: a forced second upgrade rolled back cleanly')
-    fresh5 = check_fresh_equals(db, 'v5→v9')
-    check_v6_table(db, 'v5→v9')
+    fresh5 = check_fresh_equals(db, 'v5→v10')
+    check_v6_table(db, 'v5→v10')
     check_v6_table(fresh5, 'fresh v7')
     db.close()
     fresh5.close()
@@ -860,7 +916,7 @@ def main():
     before = dump(db)
     check(open_helper(db) == 'upgraded', 'v6 upgrade ran')
     check(db.execute('PRAGMA user_version').fetchone()[0] == version, f'v6: user_version is {version}')
-    after = dump(db)
+    after = before_v10(dump(db), 'v6')
     for k, v in before.items():
         if k in ('user_version',) + V7_CHANGED:
             continue
@@ -880,9 +936,9 @@ def main():
     except sqlite3.OperationalError:
         db.execute('ROLLBACK')
     check(dump(db) == after6, 'v6: a forced second upgrade rolled back cleanly (no second set of presets)')
-    fresh6 = check_fresh_equals(db, 'v6→v9')
+    fresh6 = check_fresh_equals(db, 'v6→v10')
     check(rows(fresh6, 'SELECT * FROM tracker ORDER BY id') == SEEDED_TRACKERS, 'fresh v7: the same presets')
-    check_v7_tables(db, 'v6→v9')
+    check_v7_tables(db, 'v6→v10')
     check_v7_tables(fresh6, 'fresh v7')
     db.close()
     fresh6.close()
@@ -895,7 +951,7 @@ def main():
     before = dump(db)
     check(open_helper(db) == 'upgraded', 'v7 upgrade ran')
     check(db.execute('PRAGMA user_version').fetchone()[0] == version, f'v7: user_version is {version}')
-    after = dump(db)
+    after = before_v10(dump(db), 'v7')
     for k, v in before.items():
         if k in ('user_version', 'rows:tracker', 'rows:sqlite_sequence'):
             continue
@@ -923,9 +979,9 @@ def main():
         db.execute(s)
     db.execute('COMMIT')
     check(dump(db) == after7, 'v7: a forced second upgrade adds no second set of presets')
-    fresh7 = check_fresh_equals(db, 'v7→v9')
+    fresh7 = check_fresh_equals(db, 'v7→v10')
     check(rows(fresh7, 'SELECT * FROM tracker ORDER BY id') == SEEDED_TRACKERS, 'fresh v8: all seven presets, in order')
-    check_v7_tables(db, 'v7→v9')
+    check_v7_tables(db, 'v7→v10')
     db.close()
     fresh7.close()
 
@@ -948,7 +1004,7 @@ def main():
     before = dump(db)
     check(open_helper(db) == 'upgraded', 'v8 upgrade ran')
     check(db.execute('PRAGMA user_version').fetchone()[0] == version, f'v8: user_version is {version}')
-    after = dump(db)
+    after = before_v10(dump(db), 'v8')
     for k, v in before.items():
         if k == 'user_version':
             continue
@@ -968,18 +1024,53 @@ def main():
     except sqlite3.OperationalError:
         db.execute('ROLLBACK')
     check(dump(db) == after8, 'v8: a forced second upgrade rolled back cleanly')
-    fresh8 = check_fresh_equals(db, 'v8→v9')
-    check(rows(fresh8, 'SELECT * FROM tracker ORDER BY id') == SEEDED_TRACKERS, 'fresh v9: the same seven presets')
-    check_v9_table(db, 'v8→v9')
-    check_v9_table(fresh8, 'fresh v9')
+    fresh8 = check_fresh_equals(db, 'v8→v10')
+    check(rows(fresh8, 'SELECT * FROM tracker ORDER BY id') == SEEDED_TRACKERS, 'fresh v10: the same seven presets')
+    check_v9_table(db, 'v8→v10')
+    check_v9_table(fresh8, 'fresh v10')
     db.close()
     fresh8.close()
 
+    # === From v9 (activity categories) ===
+
+    check_crash_safe(make_v9, 'v9', len(up9))
+    db = make_v9(tmp + '/v9.db')
+    check(rows(db, 'PRAGMA user_version') == [(9,)], 'the v9 fixture is version 9')
+    before = dump(db)
+    check(open_helper(db) == 'upgraded', 'v9 upgrade ran')
+    check(db.execute('PRAGMA user_version').fetchone()[0] == version, f'v9: user_version is {version}')
+    after = before_v10(dump(db), 'v9')
+    for k, v in before.items():
+        if k == 'user_version':
+            continue
+        check(after.get(k) == v, f'v9 upgrade changed {k}')
+    check(set(after) == set(before), f'v9 upgrade added exactly the plan tables: {sorted(set(after) ^ set(before))}')
+    check(len(after['rows:activity_parent']) == 2, 'v9: what activities count toward is kept')
+    check(len(rows(db, "SELECT 1 FROM export_state WHERE target = 'hub' AND local_key LIKE '%:e:%'")) == 2, 'v9: hub records of entries kept (their hashes still hold: no plan, no key)')
+    after9 = dump(db)
+    check(open_helper(db) == 'nothing to do', 'v9: second open is a no-op')
+    check(dump(db) == after9, 'v9: second open changed nothing')
+    db.execute('BEGIN')
+    try:
+        for s in up9:
+            db.execute(s)
+        check(False, 'v9: forced second upgrade should fail')
+        db.execute('ROLLBACK')
+    except sqlite3.OperationalError:
+        db.execute('ROLLBACK')
+    check(dump(db) == after9, 'v9: a forced second upgrade rolled back cleanly')
+    fresh9 = check_fresh_equals(db, 'v9→v10')
+    check_v10_tables(db, 'v9→v10')
+    check_v10_tables(fresh9, 'fresh v10')
+    db.close()
+    fresh9.close()
+
     # Every earlier version reaches an empty activity_parent too.
     for make, label in ((make_v1, 'v1'), (make_v2, 'v2'), (make_v3, 'v3'), (make_v4, 'v4'), (make_v5, 'v5'), (make_v6, 'v6'), (make_v7, 'v7')):
-        db = make(tmp + '/%s-to-v9.db' % label)
-        check(open_helper(db) == 'upgraded', f'{label} → v9 ran')
-        check_v9_table(db, f'{label}→v9')
+        db = make(tmp + '/%s-to-v10.db' % label)
+        check(open_helper(db) == 'upgraded', f'{label} → v10 ran')
+        check_v9_table(db, f'{label}→v10')
+        check_v10_tables(db, f'{label}→v10')
         db.close()
 
     print(f'{len(failures)} failures' if failures else
@@ -988,7 +1079,8 @@ def main():
           f'v4 → v{version} (every v4 table and row unchanged, the new tables), v5 → v{version} (every v5 row kept, entry_activity added) '
           f'v6 → v{version} (every v6 row kept, moments gain empty reading columns, trackers seeded once) '
           f'v7 → v{version} (the new presets after his own, none doubled or brought back) '
-          f'and v8 → v{version} (every v8 row kept, activity_parent added empty); '
+          f'v8 → v{version} (every v8 row kept, activity_parent added empty) '
+          f'and v9 → v{version} (every v9 row kept, entries gain an empty plan, plan and plan_step added empty); '
           f'all equal a fresh install; crash-safe at every step; second open is a no-op')
     sys.exit(1 if failures else 0)
 

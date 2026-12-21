@@ -35,6 +35,8 @@ import com.jono.nowwidget.core.Link
 import com.jono.nowwidget.core.LinkKind
 import com.jono.nowwidget.core.LogRules
 import com.jono.nowwidget.core.Mentions
+import com.jono.nowwidget.core.Plan
+import com.jono.nowwidget.core.PlanSteps
 import com.jono.nowwidget.core.PlannedNudge
 import com.jono.nowwidget.core.StartShift
 import com.jono.nowwidget.core.Together
@@ -87,13 +89,23 @@ class Snapshot(
     val todayPrimary: List<Pair<Act, Long>> = emptyList(),
     /** The current entry's extra activities ("Eat + Family"). */
     val extras: List<Act> = emptyList(),
+    /** The step of a Backplan plan to show first: due, or being done. Null: everything as without plans. */
+    val plan: PlanSteps.Offer? = null,
+    /** The same for the panel, which also shows a step "Something else" hid. */
+    val planInPanel: PlanSteps.Offer? = null,
 ) {
     /** What you're doing, by name: a free-written title, else the activity's name. */
     val name: String get() = FreeWrite.name(cur?.title, act)
 
+    /** [name] for the lock screen: a plan step's title only when he allows it there. */
+    fun lockName(titles: Boolean): String = if (cur?.plan != null && !titles) PLANNED_STEP else name
+
     /** The buttons for [n] slots: the usual picks, with the planned one first. */
     fun picks(n: Int): List<Act> = LogRules.withNudge(Store.picks(buttons, act, n, scores, smart), nudge, act, n)
 }
+
+/** What the lock screen calls a plan's step unless its title may show there. */
+const val PLANNED_STEP = "Planned step"
 
 object WidgetRenderer {
 
@@ -155,6 +167,23 @@ object WidgetRenderer {
             contextInHead = true),
     }
 
+    /**
+     * How a block size shows a plan's step: [buttons] at most, on their own line ([twoLines]) or beside
+     * the title; what makes room for it: fewer lines of today's breakdown ([lines] left), or ([tight],
+     * the sizes without one) no split bar and smaller buttons. The activity buttons all stay.
+     */
+    private class PlanFit(val buttons: Int, val twoLines: Boolean, val lines: Int, val tight: Boolean)
+
+    private fun planFit(k: Kind): PlanFit = when (k) {
+        Kind.LARGE -> PlanFit(2, twoLines = false, lines = 0, tight = true)
+        Kind.LARGE_W -> PlanFit(3, twoLines = false, lines = 0, tight = true)
+        Kind.TALL -> PlanFit(3, twoLines = true, lines = 0, tight = true)
+        Kind.TALL_L -> PlanFit(3, twoLines = true, lines = 2, tight = false)
+        Kind.MID, Kind.XL -> PlanFit(3, twoLines = true, lines = 0, tight = false)
+        Kind.XL_TALL -> PlanFit(4, twoLines = true, lines = 3, tight = false)
+        else -> PlanFit(1, twoLines = false, lines = 0, tight = true)
+    }
+
     /** The strips' 📝 / ＋ column takes this much from the head (the rest of its 30dp from the buttons). */
     private const val QUICK_HEAD_TRIM = 12f
 
@@ -212,6 +241,10 @@ object WidgetRenderer {
             .associateWith { StartShift.by(cur, prev, it, now) }
         val undo = StartControls.liveUndo(ctx, cur, now)
         val prevName = prevAct?.let { FreeWrite.name(prev.title, it) }
+        val plans = Store.livePlans(ctx, now)
+        val latest = if (plans.isEmpty()) null else Store.latestEntry(ctx)
+        val plan = PlanControls.offer(ctx, plans, latest, now, hush = true)
+        PlanControls.schedule(ctx, plans, now)
         return Snapshot(
             now = now,
             cur = cur,
@@ -233,7 +266,10 @@ object WidgetRenderer {
             extras = cur?.let { c -> Together.acts(c).drop(1).mapNotNull { byId[it] } } ?: emptyList(),
             sinceText = (cur?.start ?: idle)?.let { Fmt.since(ctx, it) } ?: "",
             idleSince = idle,
-            nudge = nudge(ctx, now, buttons, byId),
+            // A plan's step comes before what the calendar suggests.
+            nudge = if (plan != null) null else nudge(ctx, now, buttons, byId, plans),
+            plan = plan,
+            planInPanel = plan ?: PlanControls.offer(ctx, plans, latest, now, hush = false),
             flow = flow,
             flowOptions = if (flow == null) emptyList() else flowOptions(ctx, flow, links, ranks),
             prev = prev,
@@ -267,10 +303,11 @@ object WidgetRenderer {
      * The activity a planned event that's on now suggests, from the cached planned events (read in
      * the background; never blocks a redraw). Null when nudges are off or nothing fits.
      */
-    private fun nudge(ctx: Context, now: Long, buttons: List<Act>, byId: Map<Long, Act>): Act? {
+    private fun nudge(ctx: Context, now: Long, buttons: List<Act>, byId: Map<Long, Act>, plans: List<Plan>): Act? {
         return try {
             if (!Prefs.calNudge(ctx)) return null
-            val planned = PlannedCache.current(ctx, now)
+            // (A live plan's own events never suggest anything: its steps do.)
+            val planned = PlanSteps.forNudge(PlannedCache.current(ctx, now), plans, now)
             if (PlannedNudge.happeningNow(planned, now).isEmpty()) return null
             val usable = buttons.map { it.id }.toSet()
             val areas = PlannedCache.areas
@@ -305,11 +342,13 @@ object WidgetRenderer {
             clear(rv, R.id.people_row)
             clear(rv, R.id.places_row)
             clear(rv, R.id.context_row)
+            clear(rv, R.id.plan_box)
             flowGrid(ctx, rv, R.id.grid, R.layout.row, R.layout.slot_big, view)
             breakdown(ctx, rv, s, 0)
             return rv
         }
         clear(rv, R.id.people_inline)
+        planBox(ctx, rv, R.id.plan_box, s.planInPanel, 4, twoLines = true, widthDp = 340f)
         people(ctx, rv, R.id.people_row, s, 5, names = true)
         places(ctx, rv, R.id.places_row, s, PANEL_PLACES)
         contexts(ctx, rv, R.id.context_row, s, PANEL_CONTEXTS)
@@ -335,24 +374,29 @@ object WidgetRenderer {
 
         if (k.layout == R.layout.widget_strip) {
             hideColumn(rv)
-            rv.setViewLayoutWidth(R.id.head, if (k.quick) k.headDp - QUICK_HEAD_TRIM else k.headDp, TypedValue.COMPLEX_UNIT_DIP)
+            // A plan's step takes the first row (its title and one button); the narrowest strip's head gives it room.
+            val step = s.plan?.let { planStrip(ctx, it) }
+            val headDp = if (step != null && !k.quick) k.flowHeadDp else k.headDp
+            rv.setViewLayoutWidth(R.id.head, if (k.quick) headDp - QUICK_HEAD_TRIM else headDp, TypedValue.COMPLEX_UNIT_DIP)
             quick(ctx, rv, s, k.quick)
             // With its own ＋ beside them, the buttons are all activities.
-            grid(ctx, rv, R.id.slots, R.layout.row, R.layout.slot_compact, s, k.cols, k.rows, withPlus = !k.quick)
+            grid(ctx, rv, R.id.slots, R.layout.row, R.layout.slot_compact, s, k.cols, if (step != null) k.rows - 1 else k.rows, withPlus = !k.quick, lead = step)
         }
         if (isBlock) {
             // Sizes share this layout and Android may reapply one onto another's views, so every
             // optional part is set either way.
             startedRow(ctx, rv, R.id.started_box, s, StartedMode.NONE)
-            bar(rv, barBmp)
+            val fit = if (s.plan != null) planFit(k) else null
+            planBox(ctx, rv, R.id.plan_box, s.plan, fit?.buttons ?: 0, fit?.twoLines ?: false, k.size.width)
+            bar(rv, if (fit?.tight == true) null else barBmp)
             if (k.peopleMode == PEOPLE_INLINE) people(ctx, rv, R.id.people_inline, s, k.peopleMax, names = false)
             else clear(rv, R.id.people_inline)
             if (k.peopleMode == PEOPLE_ROW) people(ctx, rv, R.id.people_row, s, k.peopleMax, names = false)
             else clear(rv, R.id.people_row)
             places(ctx, rv, R.id.places_row, s, k.placesMax)
             clear(rv, R.id.context_row) // context chips are only in the expand panel
-            grid(ctx, rv, R.id.grid, R.layout.row, R.layout.slot, s, k.cols, k.rows)
-            breakdown(ctx, rv, s, k.lines)
+            grid(ctx, rv, R.id.grid, R.layout.row, if (fit?.tight == true) R.layout.slot_compact else R.layout.slot, s, k.cols, k.rows)
+            breakdown(ctx, rv, s, fit?.lines ?: k.lines)
         }
         return rv
     }
@@ -364,8 +408,21 @@ object WidgetRenderer {
     private fun tile(ctx: Context, rv: RemoteViews, s: Snapshot) {
         val flow = s.flow
         if (flow == null) {
-            rv.setViewVisibility(R.id.flow_hit, View.GONE)
-            rv.setInt(R.id.head, "setGravity", Gravity.CENTER)
+            // A plan's step the same way: its title, and one button for the whole lower half. (While it's
+            // paused, what's on instead shows as usual; the panel has Resume.)
+            val step = s.plan?.takeIf { it.phase != PlanSteps.Phase.PAUSED }
+            val main = step?.buttons?.firstOrNull { it.main }
+            if (step == null || main == null) {
+                rv.setViewVisibility(R.id.flow_hit, View.GONE)
+                rv.setInt(R.id.head, "setGravity", Gravity.CENTER)
+                return
+            }
+            rv.setInt(R.id.head, "setGravity", Gravity.TOP or Gravity.CENTER_HORIZONTAL)
+            rv.setTextViewText(R.id.cur_name, step.title)
+            rv.setViewVisibility(R.id.cur_elapsed, View.GONE)
+            rv.setViewVisibility(R.id.flow_hit, View.VISIBLE)
+            rv.setTextViewText(R.id.flow_chip, main.label)
+            rv.setOnClickPendingIntent(R.id.flow_hit_area, NowWidget.planIntent(ctx, main.tap, main.ref))
             return
         }
         val t = CheckInFlow.tile(flow, s.flowOptions)
@@ -395,6 +452,68 @@ object WidgetRenderer {
         rv.setOnClickPendingIntent(R.id.btn_plus, openFreeWrite(ctx))
     }
 
+    // --- A plan's step ---
+
+    private fun planButton(ctx: Context, layout: Int, b: PlanSteps.Button, text: String): RemoteViews {
+        val v = RemoteViews(ctx.packageName, layout)
+        v.setTextViewText(R.id.flow_btn, text)
+        v.setInt(R.id.flow_btn, "setBackgroundResource", if (b.main) R.drawable.slot_on else R.drawable.slot_off)
+        v.setOnClickPendingIntent(R.id.flow_btn, NowWidget.planIntent(ctx, b.tap, b.ref))
+        return v
+    }
+
+    /**
+     * The step in [container], or nothing: "Pack bags, until 5:20" (tap: the panel) and its first
+     * [max] buttons, below it ([twoLines]) or beside it. [widthDp] picks full or short labels.
+     */
+    fun planBox(ctx: Context, rv: RemoteViews, container: Int, o: PlanSteps.Offer?, max: Int, twoLines: Boolean, widthDp: Float) {
+        rv.removeAllViews(container)
+        if (o == null || max <= 0) {
+            rv.setViewVisibility(container, View.GONE)
+            return
+        }
+        rv.setViewVisibility(container, View.VISIBLE)
+        val shown = o.buttons.take(max)
+        fun words(b: PlanSteps.Button) = if (widthDp >= 300f || (b.main && widthDp >= 220f)) b.label else b.short
+        if (twoLines) {
+            val title = RemoteViews(ctx.packageName, R.layout.plan_title)
+            title.setTextViewText(R.id.plan_title, o.line)
+            title.setOnClickPendingIntent(R.id.plan_title, openPanel(ctx))
+            rv.addView(container, title)
+            val row = RemoteViews(ctx.packageName, R.layout.plan_row)
+            shown.forEach { row.addView(R.id.row, planButton(ctx, R.layout.plan_btn, it, words(it))) }
+            rv.addView(container, row)
+        } else {
+            rv.addView(container, planLine(ctx, R.layout.plan_line, o, shown) { words(it) })
+        }
+    }
+
+    private fun planLine(ctx: Context, layout: Int, o: PlanSteps.Offer, buttons: List<PlanSteps.Button>, words: (PlanSteps.Button) -> String): RemoteViews {
+        val line = RemoteViews(ctx.packageName, layout)
+        line.setTextViewText(R.id.plan_title, o.line)
+        line.setOnClickPendingIntent(R.id.plan_title, openPanel(ctx))
+        buttons.forEach { line.addView(R.id.plan_buttons, planButton(ctx, R.layout.plan_chip, it, words(it))) }
+        return line
+    }
+
+    /** The strips: one row with the title and the main button. */
+    private fun planStrip(ctx: Context, o: PlanSteps.Offer): RemoteViews =
+        planLine(ctx, R.layout.plan_strip, o, o.buttons.take(1)) { it.short }
+
+    /** The lock screen's collapsed row: the step as one button that does its main action. */
+    fun planSlot(ctx: Context, layout: Int, o: PlanSteps.Offer): RemoteViews? {
+        val b = o.buttons.firstOrNull { it.main } ?: return null
+        val v = RemoteViews(ctx.packageName, layout)
+        v.setViewVisibility(R.id.slot_root, View.VISIBLE)
+        v.setTextViewText(R.id.slot_emoji, if (b.tap == PlanSteps.Tap.DONE) "✓" else "▶")
+        v.setViewVisibility(R.id.slot_emoji, View.VISIBLE)
+        v.setTextViewText(R.id.slot_label, if (b.tap == PlanSteps.Tap.DONE) b.short else o.title)
+        v.setViewVisibility(R.id.slot_label, View.VISIBLE)
+        v.setInt(R.id.slot_root, "setBackgroundResource", R.drawable.slot_on)
+        v.setOnClickPendingIntent(R.id.slot_root, NowWidget.planIntent(ctx, b.tap, b.ref))
+        return v
+    }
+
     /** Outside the flow the strips' controls column is hidden. */
     private fun hideColumn(rv: RemoteViews) = rv.setViewVisibility(R.id.flow_controls, View.GONE)
 
@@ -419,6 +538,7 @@ object WidgetRenderer {
             if (s.startInFlow && flow.step == flow.steps.firstOrNull()) StartedMode.FLOW else StartedMode.NONE, k.size.width)
         bar(rv, barBmp)
         // The step has the room; every optional part is still set, since sizes share this layout.
+        clear(rv, R.id.plan_box)
         clear(rv, R.id.people_inline)
         clear(rv, R.id.people_row)
         clear(rv, R.id.places_row)
@@ -707,9 +827,12 @@ object WidgetRenderer {
         rows: Int,
         /** ＋ ends the buttons, unless the size has its own ＋ (the strips' 📝 / ＋ column). */
         withPlus: Boolean = true,
+        /** A row before the buttons (a plan's step on the strips). */
+        lead: RemoteViews? = null,
     ) {
         // Android can reapply an update onto the views already showing, so always clear first.
         rv.removeAllViews(container)
+        if (lead != null) rv.addView(container, lead)
         // ＋ is always the last button: after the activities, or in the last cell when they don't all fit.
         val picks = s.picks(if (withPlus) CheckInFlow.itemsBeforePlus(Int.MAX_VALUE, cols * rows) else cols * rows)
         val cells: List<Act?> = if (withPlus) picks + listOf<Act?>(null) else picks

@@ -192,6 +192,10 @@ class MainActivity : Activity() {
         }
         col.addView(lockCountButton)
         col.addView(note("This is a silent notification: no sound, buzz or pop-up. If it doesn't show on your lock screen, check that your phone isn't set to hide silent notifications there. Your current activity shows on the lock screen, so anyone holding your phone could see it. Expand it for more buttons and people. Moods, feelings and notes never show there."))
+        col.addView(toggle("Show planned step titles on the lock screen", Prefs.planTitlesOnLock(this)) { on ->
+            Prefs.setPlanTitlesOnLock(this, on)
+        })
+        col.addView(note("Off: a step of a Backplan plan is only called \"Planned step\" there, with its buttons."))
         col.addView(button("Open app info") {
             startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:$packageName")))
         })

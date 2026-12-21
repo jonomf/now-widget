@@ -33,10 +33,10 @@ object VaultNotes {
 
     /**
      * True when a note can never be linked to, whatever its tag, so its file isn't even opened: plain
-     * daily notes (`2025-4-9`) and the app's own `(now)` notes. Companions are read, since one that is
+     * daily notes (`2025-4-9`) and the app's own `(now)` and weekly list notes. Companions are read, since one that is
      * tagged as an event is a context; `2025-4-9 -- Title` notes are ordinary notes.
      */
-    fun skip(title: String): Boolean = PLAIN_DAY.matches(title.trim()) || OURS.matches(title.trim()) || title.trimEnd().endsWith("(now)")
+    fun skip(title: String): Boolean = PLAIN_DAY.matches(title.trim()) || OURS.matches(title.trim()) || title.trimEnd().endsWith("(now)") || WeekNote.isOurTitle(title)
 
     /** True when a file name could be a linkable note; the file need not be read otherwise. */
     fun candidate(fileName: String): Boolean = titleOf(fileName)?.let { !skip(it) } ?: false

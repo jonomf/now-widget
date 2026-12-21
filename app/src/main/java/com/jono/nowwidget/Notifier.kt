@@ -9,6 +9,7 @@ import com.jono.nowwidget.core.CheckInFlow
 import com.jono.nowwidget.core.FlowCell
 import com.jono.nowwidget.core.FlowControl
 import com.jono.nowwidget.core.FlowState
+import com.jono.nowwidget.core.PlanSteps
 import com.jono.nowwidget.core.Together
 
 /**
@@ -37,7 +38,9 @@ object Notifier {
         // Where and who may show here (their names already do); how you feel never does: on the
         // feeling step the notification is back to the usual buttons.
         val flow = s.flow?.takeIf { CheckInFlow.onLockScreen(it) }
-        val title = s.act?.let { a -> if (flow != null) a.emoji + " " + CheckInFlow.head(flow, s.name) else Together.label(s.name, a.emoji, s.extras, emoji = true) }
+        // A plan step's title may be private: "Planned step" here unless he allows it.
+        val name = s.lockName(Prefs.planTitlesOnLock(ctx))
+        val title = s.act?.let { a -> if (flow != null) a.emoji + " " + CheckInFlow.head(flow, name) else Together.label(name, a.emoji, s.extras, emoji = true) }
             ?: "Nothing right now"
         val b = Notification.Builder(ctx, CHANNEL)
             .setSmallIcon(R.drawable.ic_stat)
@@ -74,10 +77,18 @@ object Notifier {
         nm.createNotificationChannel(c)
     }
 
+    /** The plan's step as the lock screen shows it: no title, no time and no next step's title, unless he allows them. */
+    private fun lockPlan(ctx: Context, s: Snapshot): PlanSteps.Offer? {
+        val o = s.plan ?: return null
+        return if (Prefs.planTitlesOnLock(ctx)) o else PlanSteps.generic(o, PLANNED_STEP)
+    }
+
     private fun collapsed(ctx: Context, s: Snapshot): RemoteViews {
         val rv = RemoteViews(ctx.packageName, R.layout.notif_collapsed)
         rv.removeAllViews(R.id.row)
-        s.picks(Prefs.lockButtons(ctx)).forEach { a ->
+        val step = lockPlan(ctx, s)?.let { WidgetRenderer.planSlot(ctx, R.layout.slot, it) }
+        if (step != null) rv.addView(R.id.row, step)
+        s.picks(Prefs.lockButtons(ctx) - (if (step != null) 1 else 0)).forEach { a ->
             rv.addView(R.id.row, WidgetRenderer.slot(ctx, R.layout.slot, a, a.id == s.act?.id, extra = s.extras.any { it.id == a.id }))
         }
         return rv
@@ -98,6 +109,7 @@ object Notifier {
     private fun flowExpanded(ctx: Context, s: Snapshot, flow: FlowState): RemoteViews {
         val rv = RemoteViews(ctx.packageName, R.layout.notif_big)
         val view = CheckInFlow.block(flow, "", s.flowOptions, BIG_COLS, BIG_FLOW_ROWS)
+        rv.setViewVisibility(R.id.plan_box, android.view.View.GONE)
         WidgetRenderer.startedRow(ctx, rv, R.id.started_box, s, WidgetRenderer.StartedMode.NOTIF)
         WidgetRenderer.flowGrid(ctx, rv, R.id.grid, R.layout.row_fixed, R.layout.slot, view.copy(steps = null))
         rv.removeAllViews(R.id.people_row)
@@ -107,9 +119,11 @@ object Notifier {
 
     private fun expanded(ctx: Context, s: Snapshot): RemoteViews {
         val rv = RemoteViews(ctx.packageName, R.layout.notif_big)
+        WidgetRenderer.planBox(ctx, rv, R.id.plan_box, lockPlan(ctx, s), 3, twoLines = true, widthDp = 320f)
         // Start-time chips: times and activity names are on the lock screen already; never moods.
         WidgetRenderer.startedRow(ctx, rv, R.id.started_box, s, WidgetRenderer.StartedMode.NOTIF)
-        WidgetRenderer.grid(ctx, rv, R.id.grid, R.layout.row_fixed, R.layout.slot, s, BIG_COLS, BIG_ROWS)
+        // An expanded notification can't grow: the step's two lines take a row of buttons.
+        WidgetRenderer.grid(ctx, rv, R.id.grid, R.layout.row_fixed, R.layout.slot, s, BIG_COLS, if (s.plan != null) BIG_ROWS - 1 else BIG_ROWS)
         WidgetRenderer.people(ctx, rv, R.id.people_row, s, BIG_PEOPLE, names = true)
         return rv
     }

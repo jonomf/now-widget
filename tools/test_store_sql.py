@@ -890,6 +890,46 @@ def test_hub_restore_rows():
     check(one(db, 'SELECT preset FROM tracker WHERE id = 40') == 'water' and t is not None, 'preset set')
 
 
+def test_plans_and_steps():
+    """Backplan plans: only live ones are read; a step tapped here is sent once, and a tap during the send isn't lost."""
+    db = fresh_v2()
+    db.execute(SQL['PLAN_PUT'], ('backplan:p:x', '{"x":1}', 1, 500, 3, 'bp-abc123', 40))
+    db.execute(SQL['PLAN_PUT'], ('backplan:p:y', '{"y":1}', 1, 900, 1, 'bp-abc123', 50))
+    db.execute(SQL['PLAN_PUT'], ('backplan:p:z', '{"z":1}', 0, 900, 1, 'bp-abc123', 45))
+    check([r[0] for r in db.execute(SQL['PLANS_ACTIVE'], (100,))] == ['{"x":1}', '{"y":1}'], 'active plans, the soonest deadline first')
+    check([r[0] for r in db.execute(SQL['PLANS_ACTIVE'], (500,))] == ['{"y":1}'], 'one past the limit is left out')
+    check(db.execute(SQL['PLAN_VERSION'], ('backplan:p:x',)).fetchone() == (3, 'bp-abc123'), 'a plan\'s version')
+    check(one(db, SQL['PLAN_LAST']) == 50, 'when the last plan came in')
+    db.execute(SQL['PLAN_PUT'], ('backplan:p:x', '', 0, 0, 4, 'bp-abc123', 60))
+    check(len(db.execute(SQL['PLANS_ACTIVE'], (100,)).fetchall()) == 1, 'a deleted plan is gone, its version kept')
+
+    g = 'backplan:s:y/a'
+    db.execute(SQL['STEP_ADD'], (g, 'y', 'a'))
+    check(db.execute(SQL['STEPS_DIRTY']).fetchall() == [], 'a new row alone is nothing to send')
+    db.execute(SQL['STEP_SET'], ('doing', 7, None, 12, None, g))
+    check(db.execute(SQL['STEPS_ALL']).fetchall() == [('y', 'a', 'doing', 7, None, 12, None)], 'the step as tapped')
+    row = db.execute(SQL['STEPS_DIRTY']).fetchone()
+    check(row == ('y', 'a', 'doing', 7, None, 12, None, 1, 0, g), 'waiting to be sent: %r' % (row,))
+    # Done is tapped while "doing" is on its way out.
+    db.execute(SQL['STEP_ADD'], (g, 'y', 'a'))
+    db.execute(SQL['STEP_SET'], ('done', 7, 9, 12, None, g))
+    db.execute(SQL['STEP_SENT'], (100, 'ph-abc123', row[7], g))
+    row = db.execute(SQL['STEPS_DIRTY']).fetchone()
+    check(row[2] == 'done' and row[7] == 2 and row[8] == 100, 'a tap during the send still goes out, over the version sent: %r' % (row,))
+    db.execute(SQL['STEP_SENT'], (101, 'ph-abc123', row[7], g))
+    check(db.execute(SQL['STEPS_DIRTY']).fetchall() == [], 'sent: clean')
+    check(db.execute(SQL['STEP_VERSION'], (g,)).fetchone() == (101, 'ph-abc123', 0), 'at the version it was sent as')
+    # Another device's newer version.
+    db.execute(SQL['STEP_TAKE'], (g, 'y', 'a', 'todo', None, None, None, 'pc-abc123:e:9', 150, 'pc-abc123'))
+    check(db.execute(SQL['STEPS_ALL']).fetchall() == [('y', 'a', 'todo', None, None, None, 'pc-abc123:e:9')], 'taken in whole')
+    check(db.execute(SQL['STEPS_DIRTY']).fetchall() == [], 'and not sent back')
+    # A different hub gets all of it, and may give older versions.
+    db.execute(SQL['PLANS_UNSENT'])
+    db.execute(SQL['STEPS_UNSENT'])
+    check(db.execute(SQL['PLAN_VERSION'], ('backplan:p:y',)).fetchone() == (0, ''), 'plans can come in again')
+    check(len(db.execute(SQL['STEPS_DIRTY']).fetchall()) == 1, 'steps go out again')
+
+
 def main():
     test_delete_detaches()
     test_moments_follow_the_covering_entry()
@@ -919,10 +959,11 @@ def main():
     test_hub_note_hand_back()
     test_hub_moods_and_words()
     test_hub_restore_rows()
+    test_plans_and_steps()
     print(f'{len(failures)} failures' if failures else
           f'PASS: {len(SQL)} statements from StoreSql.kt; deleting an entry never deletes a moment (reattached by time on every path); a note keeps an entry from a nevermind undo; sticky context; check-in flow defaults and uses; free-written titles; mention index; link merge; extra activities; activity categories; '
           'import dedupe (re-import, same-minute notes, native feelings); rollback on failure; '
-          'export dirty days, change counters and hashes; change reach; calendar and Toggl records by day; areas; vault cache; alias binding and rename; v2 links stay chips; tracker readings (range, running entry, idle, edits, hub keeps readings); hub moods and feeling words (level order, edits, fill-in); hub restore rows and next ids')
+          'export dirty days, change counters and hashes; change reach; calendar and Toggl records by day; areas; vault cache; alias binding and rename; v2 links stay chips; tracker readings (range, running entry, idle, edits, hub keeps readings); hub moods and feeling words (level order, edits, fill-in); hub restore rows and next ids; Backplan plans and steps')
     sys.exit(1 if failures else 0)
 
 

@@ -57,6 +57,8 @@ data class Entry(
     val title: String? = null,
     /** Extra activities besides [activityId] ("Eat + Family"): they overlap, each gets the whole time. */
     val extras: Set<Long> = emptySet(),
+    /** The plan step it was made for, `<plan id>/<step key>` (see [PlanSteps]); null for every other entry. */
+    val plan: String? = null,
 )
 
 /** An entry clipped to the time range that was asked for. */

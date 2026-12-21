@@ -12,6 +12,7 @@ import com.jono.nowwidget.core.LinkKind
 import com.jono.nowwidget.core.Link
 import com.jono.nowwidget.core.Moment
 import com.jono.nowwidget.core.PanelSections
+import com.jono.nowwidget.core.PlanSteps
 import com.jono.nowwidget.core.PanelSections.Section
 import com.jono.nowwidget.core.StartShift
 import com.jono.nowwidget.core.Together
@@ -23,6 +24,7 @@ import java.util.Calendar
 
 /**
  * The expand panel's sections, top to bottom, as ordinary views (so they scroll):
+ * - **Planned**: the Backplan step that's due or being done, with its buttons (only when there is one).
  * - **Doing**: what's on (emoji, title, its category), how long and since when, the Started row
  *   (offsets, ＋5, Undo, Set time…), and the activity buttons with ＋ Write at the end.
  * - **Note**: what you're doing, in your words (the entry's latest note, see core/EntryNote.kt; the
@@ -60,6 +62,7 @@ class PanelBody(
     }
 
     init {
+        s.planInPanel?.let { planned(it) }
         PanelSections.visible(idle = s.cur == null, flowRunning = s.flow != null, tracking = trackers.isNotEmpty()).forEach { sec ->
             when (sec) {
                 Section.DOING -> doing()
@@ -81,6 +84,20 @@ class PanelBody(
         textSize = size
         this.alpha = alpha
     }.also { view.addView(it) }
+
+    // --- Planned ---
+
+    private fun planned(o: PlanSteps.Offer) {
+        view.addView(a.label("Planned"))
+        line(o.line, 17f)
+        val row = wrap()
+        o.buttons.forEach { b ->
+            row.addView(a.chip(b.label, b.main) {
+                PlanControls.tap(a, b.tap, b.ref)
+                changed()
+            })
+        }
+    }
 
     // --- Doing ---
 

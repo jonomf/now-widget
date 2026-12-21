@@ -9,7 +9,7 @@ import org.junit.Test
 class SchemaTest {
     @Test
     fun oneStatementPerString() {
-        (Schema.create() + Schema.upgradeFrom1() + Schema.upgradeFrom2() + Schema.upgradeFrom3() + Schema.upgradeFrom4() + Schema.upgradeFrom5() + Schema.upgradeFrom6() + Schema.upgradeFrom7() + Schema.upgradeFrom8()).forEach { s ->
+        (Schema.create() + Schema.upgradeFrom1() + Schema.upgradeFrom2() + Schema.upgradeFrom3() + Schema.upgradeFrom4() + Schema.upgradeFrom5() + Schema.upgradeFrom6() + Schema.upgradeFrom7() + Schema.upgradeFrom8() + Schema.upgradeFrom9()).forEach { s ->
             assertFalse(s, s.contains(";"))
             assertTrue(s, s.startsWith("CREATE") || s.startsWith("INSERT") || s.startsWith("ALTER"))
         }
@@ -35,12 +35,15 @@ class SchemaTest {
         assertEquals(Schema.SEED_TRACKERS_V8, Schema.create().takeLast(Schema.SEED_TRACKERS_V8.size))
         assertEquals(Schema.NEW_IN_V9, Schema.create().filter { it in Schema.NEW_IN_V9 })
         assertEquals(Schema.NEW_IN_V9, Schema.upgradeFrom8())
-        assertEquals(9, Schema.VERSION)
+        assertEquals(Schema.NEW_IN_V10, Schema.create().filter { it in Schema.NEW_IN_V10 })
+        assertEquals(Schema.NEW_IN_V10, Schema.upgradeFrom9())
+        assertEquals("ALTER TABLE entry ADD COLUMN plan TEXT", Schema.NEW_IN_V10[0])
+        assertEquals(10, Schema.VERSION)
     }
 
     @Test
     fun upgradeNeverDropsOrRewritesOldData() {
-        (Schema.upgradeFrom1() + Schema.upgradeFrom2() + Schema.upgradeFrom3() + Schema.upgradeFrom4() + Schema.upgradeFrom5() + Schema.upgradeFrom6() + Schema.upgradeFrom7() + Schema.upgradeFrom8()).forEach { s ->
+        (Schema.upgradeFrom1() + Schema.upgradeFrom2() + Schema.upgradeFrom3() + Schema.upgradeFrom4() + Schema.upgradeFrom5() + Schema.upgradeFrom6() + Schema.upgradeFrom7() + Schema.upgradeFrom8() + Schema.upgradeFrom9()).forEach { s ->
             val u = s.uppercase()
             assertFalse(s, u.startsWith("DROP") || u.startsWith("DELETE") || u.startsWith("UPDATE"))
             assertFalse(s, u.startsWith("INSERT INTO PERSON") || u.startsWith("INSERT INTO ENTRY "))

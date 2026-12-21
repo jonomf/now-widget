@@ -19,6 +19,9 @@ import com.jono.nowwidget.core.IDLE
 import com.jono.nowwidget.core.Json
 import com.jono.nowwidget.core.ObsidianDay
 import com.jono.nowwidget.core.PALETTE
+import com.jono.nowwidget.core.PlanSteps
+import com.jono.nowwidget.core.StepState
+import com.jono.nowwidget.core.StepStatus
 import java.io.IOException
 import java.net.HttpURLConnection
 import java.net.URL
@@ -62,10 +65,10 @@ object HubPrefs {
 
     /**
      * Once per install of a build that takes in more of other devices' records (1: activities, links
-     * and trackers; 2: moods and feeling words): the hub is read again from the start, so the ones an
+     * and trackers; 2: moods and feeling words; 3: Backplan plans and their steps): the hub is read again from the start, so the ones an
      * older build skipped (and moved past) come in. Records already here are skipped by version.
      */
-    private const val DEFS_READ = 2
+    private const val DEFS_READ = 3
     fun needsReread(ctx: Context): Boolean = p(ctx).getInt("hub_defs_read", 0) < DEFS_READ
     fun setReread(ctx: Context) = p(ctx).edit().putInt("hub_defs_read", DEFS_READ).apply()
 
@@ -258,7 +261,7 @@ object HubSync {
         }
     }
 
-    private class Out(val gid: String, val letter: Char, val localId: Long, val day: String, val rec: Map<String, Any?>, val hash: String, val deleted: Boolean)
+    private class Out(val gid: String, val letter: Char, val localId: Long, val day: String, val rec: Map<String, Any?>, val hash: String, val deleted: Boolean, val step: Store.StepOut? = null)
 
     private fun dayKey(ms: Long): String {
         val (y, m, d) = DiaryDay.date(ms)
@@ -308,6 +311,7 @@ object HubSync {
     private fun entryRec(ids: Ids, gid: String, e: Entry): Map<String, Any?> = HubRecords.entry(
         gid, e.start, ids.gid(HubRecords.ACT, e.activityId), e.links.map { ids.gid(HubRecords.LINK, it) },
         e.contextId?.let { ids.gid(HubRecords.LINK, it) }, e.title, e.extras.map { ids.gid(HubRecords.ACT, it) },
+        plan = e.plan,
     )
 
     private fun momentRec(ids: Ids, gid: String, h: Store.HubMoment): Map<String, Any?> = HubRecords.moment(
@@ -388,6 +392,13 @@ object HubSync {
                 }
         }
 
+        // ...and the plan steps tapped here (after the entries they were logged as).
+        Store.stepsToSend(ctx).forEach { s ->
+            val entry = s.state.entryId?.takeIf { Store.entryById(ctx, it) != null }?.let { ids.gid(HubRecords.ENTRY, it) } ?: s.state.entryGid
+            val rec = HubRecords.step(s.state, entry)
+            out.add(Out(s.gid, HubRecords.STEP, 0L, "", rec, HubRecords.hash(rec), false, step = s))
+        }
+
         // ...and, when the PC writes the (now) notes, each dirty day's rendered note whose text changed.
         val notes = dayNotes(ctx, dev, out)
 
@@ -406,14 +417,16 @@ object HubSync {
             val batch = out.subList(sent, minOf(sent + BATCH, out.size))
             val now = System.currentTimeMillis()
             val versions = batch.map { o ->
-                val had = if (o.letter == HubRecords.DAY) notes.versions[o.gid] else ids.rows[o.gid]?.v
+                val had = if (o.step != null) o.step.had else if (o.letter == HubRecords.DAY) notes.versions[o.gid] else ids.rows[o.gid]?.v
                 HubDayNotes.version(now, had ?: 0L)
             }
             val push = batch.mapIndexed { i, o -> o.rec + mapOf("v" to versions[i], "dev" to dev) }
             val res = HubClient.post(url, HubJson.write(mapOf("key" to key, "dev" to dev, "push" to push, "since" to cursor, "limit" to 500L, "epoch" to epoch)))
-            val saved = batch.mapIndexedNotNull { i, o -> if (o.letter == HubRecords.DAY) null else Store.HubRow(o.gid, o.letter, o.localId, o.day, o.hash, versions[i]) }
+            val saved = batch.mapIndexedNotNull { i, o -> if (o.letter == HubRecords.DAY || o.step != null) null else Store.HubRow(o.gid, o.letter, o.localId, o.day, o.hash, versions[i]) }
             Store.saveHubRows(ctx, saved)
             saved.forEach { ids.remember(it) }
+            // Steps keep their own version (plan_step); one tapped again meanwhile goes out next time.
+            batch.forEachIndexed { i, o -> o.step?.let { Store.stepSent(ctx, it.gid, it.gen, versions[i], dev) } }
             // A day note's record: the hash of the text sent, in target 'hub-note' (never in 'hub').
             Store.saveHubNoteRows(ctx, batch.mapIndexedNotNull { i, o -> if (o.letter == HubRecords.DAY && !o.deleted) HubDayNotes.Sent(o.day, o.gid, o.hash, versions[i]) else null })
             Store.hubNoteRetired(ctx, batch.filter { it.letter == HubRecords.DAY && it.deleted }.map { it.day })
@@ -444,7 +457,7 @@ object HubSync {
 
         val parts = ArrayList<String>()
         if (compacted) parts.add("the hub was compacted, so its log was read again from the start")
-        else if (reread) parts.add("read the hub again from the start once, for the PC's edits")
+        else if (reread) parts.add("read the hub again from the start once, for what older builds left out")
         parts.add(if (sent == 0) "nothing to send" else "sent $sent")
         parts.add(if (applied == 0) "nothing new from other devices" else "took in $applied from other devices")
         if (notes.retiring > 0) parts.add("retired ${notes.retiring} (now) note" + (if (notes.retiring == 1) "" else "s") + " the PC had")
@@ -461,7 +474,7 @@ object HubSync {
             sent < out.size || more -> 10_000L
             // Something was kept back here: this phone's version goes out next.
             taken.resend -> DEBOUNCE_MS
-            Store.dirtyDays(ctx, Store.HUB).isNotEmpty() -> DEBOUNCE_MS
+            Store.dirtyDays(ctx, Store.HUB).isNotEmpty() || Store.stepsToSend(ctx).isNotEmpty() -> DEBOUNCE_MS
             else -> 0L
         }
     }
@@ -556,7 +569,7 @@ object HubSync {
             val have = newest[id]
             if (have == null || HubRecords.wins(HubRecords.long(r, "v") ?: 0L, HubRecords.str(r, "dev") ?: "", HubRecords.long(have, "v") ?: 0L, HubRecords.str(have, "dev") ?: "")) newest[id] = r
         }
-        val order = listOf("act", "link", "mood", "tag", "tracker", "entry", "moment")
+        val order = HubRestore.ORDER
         val taken = Taken()
         for (r in newest.values.sortedBy { order.indexOf(HubRecords.str(it, "k")).let { i -> if (i < 0) 99 else i } }) {
             val gid = HubRecords.str(r, "id") ?: continue
@@ -564,9 +577,20 @@ object HubSync {
             // A rendered (now) note is for the PC to write; another install's is left alone (not counted).
             if (letter == HubRecords.DAY) continue
             val v = HubRecords.long(r, "v") ?: 0L
+            if (letter == HubRecords.PLAN || letter == HubRecords.STEP) {
+                applyPlanOrStep(ctx, ids, letter, gid, v, r)?.let { if (it) taken.applied++ else taken.skipped++ }
+                continue
+            }
             val have = ids.rows[gid]
             // What this phone has is as new or newer (it was sent or taken in already).
             if (have != null && v <= have.v) {
+                if (reread && letter == HubRecords.ENTRY && have.localId != 0L && !HubRecords.bool(r, "del")) {
+                    try {
+                        if (refillPlan(ctx, ids, gid, have, v, r)) taken.applied++
+                    } catch (e: Exception) {
+                        HubPrefs.setError(ctx, "Couldn't fill in an entry's plan: ${e.message ?: e.javaClass.simpleName}")
+                    }
+                }
                 if (reread && letter == HubRecords.MOMENT && have.localId != 0L && !HubRecords.bool(r, "del")) {
                     try {
                         if (refill(ctx, ids, gid, have, v, r)) taken.applied++
@@ -803,11 +827,56 @@ object HubSync {
         val links = HubRecords.ids(r, "links").mapNotNull { ids.local(HubRecords.LINK, it) }.toSet()
         val context = HubRecords.str(r, "ctx")?.let { ids.local(HubRecords.LINK, it) }
         val extras = HubRecords.ids(r, "extras").mapNotNull { ids.local(HubRecords.ACT, it) }.toSet()
-        val id = Store.hubPutEntry(ctx, local, act, start, links, context, HubRecords.str(r, "title"), extras, atId = atId && local != null)
+        // The step it was made for: kept when the record comes back without the key at all.
+        val hadPlan = local?.let { Store.entryById(ctx, it)?.plan }
+        val plan = PlanSteps.entryPlan(r, hadPlan)
+        val id = Store.hubPutEntry(ctx, local, act, start, links, context, HubRecords.str(r, "title"), extras, atId = atId && local != null, plan = plan)
         // Remember it as this phone would send it back, so taking it in isn't sent again as a change.
         ids.remember(Store.HubRow(gid, HubRecords.ENTRY, id, dayKey(start), "", v))
         val e = Store.entryById(ctx, id) ?: return false
-        val row = Store.HubRow(gid, HubRecords.ENTRY, id, dayKey(e.start), HubRecords.hash(entryRec(ids, gid, e)), v)
+        // (Unless it kept its step though the record had none: then this phone's version goes back out.)
+        val hash = if (plan != null && !r.containsKey("plan")) "" else HubRecords.hash(entryRec(ids, gid, e))
+        val row = Store.HubRow(gid, HubRecords.ENTRY, id, dayKey(e.start), hash, v)
+        Store.saveHubRows(ctx, listOf(row))
+        ids.remember(row)
+        return true
+    }
+
+    /**
+     * A Backplan plan, or the progress on one of its steps: the newest version is kept as it came. A
+     * step tapped here and not sent yet wins (it goes out with a newer version). Null: nothing new.
+     */
+    private fun applyPlanOrStep(ctx: Context, ids: Ids, letter: Char, gid: String, v: Long, r: Map<String, Any?>): Boolean? {
+        val dev = HubRecords.str(r, "dev") ?: ""
+        val del = HubRecords.bool(r, "del")
+        try {
+            if (letter == HubRecords.PLAN) {
+                if (HubRecords.planOf(gid) == null) return false
+                Store.planVersion(ctx, gid)?.let { (hv, hd) -> if (!HubRecords.wins(v, dev, hv, hd)) return null }
+                val plan = if (del) null else PlanSteps.plan(r)
+                Store.hubPutPlan(ctx, gid, r, plan, v, dev)
+                return del || plan != null
+            }
+            val have = Store.stepVersion(ctx, gid)
+            if (have != null && (have.third || !HubRecords.wins(v, dev, have.first, have.second))) return null
+            val state = if (!del) PlanSteps.state(r) { g -> ids.local(HubRecords.ENTRY, g)?.takeIf { Store.entryById(ctx, it) != null } }
+            else Store.stepStates(ctx).values.firstOrNull { HubRecords.stepId(it.plan, it.step) == gid }?.let { StepState(it.plan, it.step, StepStatus.TODO) }
+            if (state == null) return if (del) null else false
+            Store.hubPutStep(ctx, state, v, dev)
+            return true
+        } catch (e: Exception) {
+            HubPrefs.setError(ctx, "Couldn't take in a plan: ${e.message ?: e.javaClass.simpleName}")
+            return false
+        }
+    }
+
+    /** The one-time re-read: an entry an older build took in without the step it was made for gets it, while it's still as it was taken in. */
+    private fun refillPlan(ctx: Context, ids: Ids, gid: String, have: Store.HubRow, v: Long, r: Map<String, Any?>): Boolean {
+        val plan = HubRecords.str(r, "plan")?.takeIf { it.isNotEmpty() } ?: return false
+        val e = Store.entryById(ctx, have.localId) ?: return false
+        if (e.plan != null || !HubMerge.refills(v, have.v, have.hash, HubRecords.hash(entryRec(ids, gid, e)))) return false
+        Store.hubFillEntryPlan(ctx, e.id, plan)
+        val row = Store.HubRow(gid, HubRecords.ENTRY, e.id, dayKey(e.start), HubRecords.hash(entryRec(ids, gid, Store.entryById(ctx, e.id) ?: return false)), v)
         Store.saveHubRows(ctx, listOf(row))
         ids.remember(row)
         return true
@@ -1040,6 +1109,10 @@ object HubSync {
             // The earlier id's own records: they get deletions below.
             if (gid.startsWith("${st.from}:")) continue
             val v = HubRecords.long(r, "v") ?: 0L
+            if (letter == HubRecords.PLAN || letter == HubRecords.STEP) {
+                applyPlanOrStep(ctx, ids, letter, gid, v, r)?.let { if (it) taken.applied++ else taken.skipped++ }
+                continue
+            }
             val have = ids.rows[gid]
             if (have != null && v <= have.v) continue
             val own = HubRestore.deviceOf(gid) == dev
@@ -1252,6 +1325,10 @@ object HubSync {
         if (last > 0L) out.add("Last sync: ${Fmt.day(last)} ${Fmt.time(ctx, last)}: ${HubPrefs.lastResult(ctx)}")
         val waiting = Store.dirtyDays(ctx, Store.HUB).size
         if (HubPrefs.on(ctx) && waiting > 0) out.add("Days waiting to sync: $waiting")
+        val plans = Store.livePlans(ctx, System.currentTimeMillis())
+        val received = Store.planLastReceived(ctx)
+        out.add("Backplan: " + (if (plans.isEmpty()) "no active plan" else plans.joinToString(", ") { it.name }) +
+            ", last received " + (if (received == 0L) "never" else "${Fmt.day(received)} ${Fmt.time(ctx, received)}"))
         val err = HubPrefs.error(ctx)
         if (err.isNotBlank()) out.add("Last problem: $err")
         HubPrefs.restoreState(ctx)?.let { out.add("Restoring this phone as ${it.target} from the hub: not finished yet; it carries on at the next sync.") }
