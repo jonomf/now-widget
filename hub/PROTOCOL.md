@@ -11,7 +11,7 @@ Everything in the log is a **record**, a JSON object. Each has:
 
 | field | meaning |
 |---|---|
-| `k` | kind: `act`, `link`, `mood`, `tag`, `tracker`, `entry`, `moment`, `day` |
+| `k` | kind: `act`, `link`, `mood`, `tag`, `tracker`, `entry`, `moment`, `day`, `plan`, `step` |
 | `id` | global id, never reused: `<device>:<letter>:<local id or uuid>` (letters `a l m t k e n d`) |
 | `v` | version: milliseconds when this version was made; a newer `v` wins |
 | `dev` | the device that made this version |
@@ -61,6 +61,31 @@ Fields by kind (ids of other records are global ids; the "doing nothing" activit
   When the phone goes back to writing the notes itself it sends a deletion (`del`) for every `day`
   record it made, and a writer stops writing a day whose newest record is a deletion. Only the phone
   makes them. The phone ignores `day` records from other devices.
+
+- `plan`: a Backplan plan being worked through. Id `backplan:p:<plan id>`, the same from every device, so
+  the newest version replaces it. `name`; `tz` (IANA, for showing times); `deadline` (ms); `state`
+  `active` or `closed`; `steps`, in time order: `[{key, title, start, end, kind, who}]` (`key` is unique in
+  the plan and stays the same when the plan is re-timed; `start`/`end` ms; `kind` `task`, `checklist`,
+  `wait`, `buffer` or `leg`; `who` a list of lane names, `me` for the user). No notes, addresses or
+  checklist items: they stay in Backplan. Made by Backplan (`dev` `bp-xxxxxx`, a random id per browser).
+- `step`: progress on one step. Id `backplan:s:<plan id>/<step key>`. `plan` (plan id), `step` (step key),
+  `status` `todo`, `doing`, `paused`, `done` or `skipped`; `started` and `ended` (ms or null); `entry` (the
+  global id of the Now entry it was logged as, or null). Made by Now and by Backplan; the newest
+  version wins. No record means `todo`.
+- An `entry` made for a step also has `plan`: `"<plan id>/<step key>"`. Entries without a step leave the key
+  out, so their records and hashes are what they were before plans.
+
+Plans and progress, the rules every device follows:
+
+- Only one step is `doing` at a time, across all plans.
+- **Done** finishes the step: `done`, with `ended`.
+- Starting a later step of the same plan also finishes the `doing` or `paused` step before it. The device
+  that takes the tap writes both records, and undo puts both back.
+- Switching to an activity outside the plan makes the `doing` step `paused`, never `done`.
+- A step nobody marked stays without a record: "unmarked". Nothing ever marks it done by itself.
+- Steps whose `who` doesn't include `me` aren't offered as something to do. `buffer` steps aren't either.
+- A device that doesn't know `plan` and `step` skips them. It must keep them if it rewrites the sheet.
+- A plan is stale 12 hours after its `deadline`: devices stop offering it, whatever its `state`.
 
 Who makes what: entries and moments come from every device. Activities, links, trackers, moods and
 feeling words (`tag`) are made on the phone and can be edited on the PC (copy the latest version, change only the edited
