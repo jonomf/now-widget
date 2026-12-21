@@ -417,7 +417,8 @@ object HubSync {
             val batch = out.subList(sent, minOf(sent + BATCH, out.size))
             val now = System.currentTimeMillis()
             val versions = batch.map { o ->
-                val had = if (o.step != null) o.step.had else if (o.letter == HubRecords.DAY) notes.versions[o.gid] else ids.rows[o.gid]?.v
+                if (o.step != null) return@map PlanSteps.sendVersion(now, o.step.had, o.step.gen)
+                val had = if (o.letter == HubRecords.DAY) notes.versions[o.gid] else ids.rows[o.gid]?.v
                 HubDayNotes.version(now, had ?: 0L)
             }
             val push = batch.mapIndexed { i, o -> o.rec + mapOf("v" to versions[i], "dev" to dev) }
@@ -858,7 +859,11 @@ object HubSync {
                 return del || plan != null
             }
             val have = Store.stepVersion(ctx, gid)
-            if (have != null && (have.third || !HubRecords.wins(v, dev, have.first, have.second))) return null
+            if (have != null && !HubRecords.wins(v, dev, have.first, have.second)) return null
+            if (have != null && have.third) {
+                Store.stepPast(ctx, gid, v)
+                return null
+            }
             val state = if (!del) PlanSteps.state(r) { g -> ids.local(HubRecords.ENTRY, g)?.takeIf { Store.entryById(ctx, it) != null } }
             else Store.stepStates(ctx).values.firstOrNull { HubRecords.stepId(it.plan, it.step) == gid }?.let { StepState(it.plan, it.step, StepStatus.TODO) }
             if (state == null) return if (del) null else false

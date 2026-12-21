@@ -93,6 +93,9 @@ object PlanSteps {
     fun entryPlan(r: Map<String, Any?>, have: String?): String? =
         if (r.containsKey("plan")) HubRecords.str(r, "plan")?.takeIf { it.isNotEmpty() } else have
 
+    /** The version a step goes out as: a new one for a change made here, the one it has when it's only sent again ([gen] below 0). */
+    fun sendVersion(now: Long, had: Long, gen: Int): Long = if (gen < 0) had else HubDayNotes.version(now, had)
+
     // --- What to offer ---
 
     fun live(p: Plan, now: Long): Boolean = p.active && now < p.deadline + STALE_MS

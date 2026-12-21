@@ -385,4 +385,10 @@ class PlanStepsTest {
         // They're nobody's install.
         assertEquals(listOf("ph-aaaaaa"), HubRestore.devices(recs, "ph-dddddd").map { it.dev })
     }
+
+    @Test fun aStepSentAgainKeepsItsVersion() {
+        assertEquals(500L, PlanSteps.sendVersion(500, 100, 1))
+        assertEquals(601L, PlanSteps.sendVersion(500, 600, 2)) // another clock was ahead
+        assertEquals(100L, PlanSteps.sendVersion(500, 100, -1)) // the hub was forgotten: nothing new was marked
+    }
 }

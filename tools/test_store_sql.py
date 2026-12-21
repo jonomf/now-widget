@@ -923,11 +923,27 @@ def test_plans_and_steps():
     db.execute(SQL['STEP_TAKE'], (g, 'y', 'a', 'todo', None, None, None, 'pc-abc123:e:9', 150, 'pc-abc123'))
     check(db.execute(SQL['STEPS_ALL']).fetchall() == [('y', 'a', 'todo', None, None, None, 'pc-abc123:e:9')], 'taken in whole')
     check(db.execute(SQL['STEPS_DIRTY']).fetchall() == [], 'and not sent back')
-    # A different hub gets all of it, and may give older versions.
+    # A tap waits while a version from a clock that's ahead comes in: it goes out past that one.
+    db.execute(SQL['STEP_PAST'], (999, g))
+    check(db.execute(SQL['STEP_VERSION'], (g,)).fetchone()[0] == 150, 'nothing waiting: nothing to move')
+    db.execute(SQL['STEP_SET'], ('doing', 160, None, 13, None, g))
+    db.execute(SQL['STEP_PAST'], (170, g))
+    db.execute(SQL['STEP_PAST'], (165, g))
+    check(db.execute(SQL['STEP_VERSION'], (g,)).fetchone()[0] == 170, 'past the newest seen')
+    db.execute(SQL['STEP_SENT'], (171, 'ph-abc123', 1, g))
+    # The hub is forgotten: plans may come in again; steps go out again, but as old as they are.
     db.execute(SQL['PLANS_UNSENT'])
     db.execute(SQL['STEPS_UNSENT'])
     check(db.execute(SQL['PLAN_VERSION'], ('backplan:p:y',)).fetchone() == (0, ''), 'plans can come in again')
-    check(len(db.execute(SQL['STEPS_DIRTY']).fetchall()) == 1, 'steps go out again')
+    check([(r[7], r[8]) for r in db.execute(SQL['STEPS_DIRTY'])] == [(-1, 171)], 'steps go out again at their own version')
+    check(db.execute(SQL['STEP_VERSION'], (g,)).fetchone() == (171, 'ph-abc123', -1), 'and a newer one still comes in')
+    db.execute(SQL['STEP_SENT'], (171, 'ph-abc123', -1, g))
+    check(db.execute(SQL['STEPS_DIRTY']).fetchall() == [], 'once')
+    db.execute(SQL['STEPS_UNSENT'])
+    db.execute(SQL['STEP_SET'], ('done', 160, 180, 13, None, g))
+    check(db.execute(SQL['STEP_VERSION'], (g,)).fetchone()[2] == 1, 'a tap before that is a change like any')
+    db.execute(SQL['STEPS_UNSENT'])
+    check(db.execute(SQL['STEP_VERSION'], (g,)).fetchone()[2] == 1, 'and stays one')
 
 
 def main():

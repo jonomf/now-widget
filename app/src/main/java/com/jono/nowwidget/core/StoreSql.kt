@@ -275,20 +275,30 @@ object StoreSql {
     /** Every step with progress: of any plan, since only one may be being done across all of them. */
     const val STEPS_ALL = "SELECT plan, step, status, started, ended, entry_id, entry_gid FROM plan_step"
     /** Steps changed here and not sent yet, with their change counter and the version they had. */
-    const val STEPS_DIRTY = "SELECT plan, step, status, started, ended, entry_id, entry_gid, dirty, v, gid FROM plan_step WHERE dirty > 0 ORDER BY gid"
+    const val STEPS_DIRTY = "SELECT plan, step, status, started, ended, entry_id, entry_gid, dirty, v, gid FROM plan_step WHERE dirty <> 0 ORDER BY gid"
 
     /** A step's record from the hub (nothing of ours is left to send): gid, plan, step, status, started, ended, entry_id, entry_gid, v, dev. */
     const val STEP_TAKE = "INSERT OR REPLACE INTO plan_step (gid, plan, step, status, started, ended, entry_id, entry_gid, v, dev, dirty) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0)"
 
     /** A step changed here (after STEP_ADD made its row if it had none): status, started, ended, entry_id, entry_gid, gid. */
     const val STEP_ADD = "INSERT OR IGNORE INTO plan_step (gid, plan, step, status) VALUES (?, ?, ?, 'todo')"
-    const val STEP_SET = "UPDATE plan_step SET status = ?, started = ?, ended = ?, entry_id = ?, entry_gid = ?, dirty = dirty + 1 WHERE gid = ?"
+    const val STEP_SET = "UPDATE plan_step SET status = ?, started = ?, ended = ?, entry_id = ?, entry_gid = ?, dirty = MAX(dirty, 0) + 1 WHERE gid = ?"
 
     /** A step was sent as version v by dev; it's clean only if it wasn't changed since it was read at that counter (v, dev, counter, gid). */
     const val STEP_SENT = "UPDATE plan_step SET v = ?, dev = ?, dirty = CASE WHEN dirty = ? THEN 0 ELSE dirty END WHERE gid = ?"
 
-    /** A different hub: nothing of these was sent to it or taken from it yet. */
+    /**
+     * Another device's version came in while a change of ours waits: ours goes out past it, even when
+     * that device's clock is ahead (v, gid). Else it would lose everywhere but here.
+     */
+    const val STEP_PAST = "UPDATE plan_step SET v = MAX(v, ?) WHERE gid = ? AND dirty > 0"
+
+    /**
+     * The hub was forgotten: the next one may be another, or the same again. Steps known already go out
+     * once more at the version they have (dirty -1, see [PlanSteps.sendVersion]), so what was
+     * marked elsewhere meanwhile still wins.
+     */
     const val PLANS_UNSENT = "UPDATE plan SET v = 0, dev = ''"
-    const val STEPS_UNSENT = "UPDATE plan_step SET v = 0, dev = '', dirty = dirty + 1"
+    const val STEPS_UNSENT = "UPDATE plan_step SET dirty = -1 WHERE dirty = 0"
     // END STORE_SQL
 }

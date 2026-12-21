@@ -943,7 +943,10 @@ object Store {
         }
     }
 
-    /** A step changed here and not sent yet: its change counter ([gen]) and the version it had. */
+    /** A change of ours waits while version [v] came in: it goes out past that one. */
+    fun stepPast(ctx: Context, gid: String, v: Long) = db(ctx).execSQL(StoreSql.STEP_PAST, arrayOf<Any>(v, gid))
+
+    /** A step to send: its change counter ([gen]; below 0 when it's only sent again) and the version it had. */
     class StepOut(val gid: String, val state: StepState, val gen: Int, val had: Long)
 
     fun stepsToSend(ctx: Context): List<StepOut> {
