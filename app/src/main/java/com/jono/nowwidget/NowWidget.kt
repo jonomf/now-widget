@@ -116,10 +116,10 @@ class NowWidget : AppWidgetProvider() {
     }
 }
 
-/** Puts the widget's timer and the notification back after a restart or an app update, and sets the evening recap again. */
+/** Puts the widget's timer and the notification back after a restart or an app update, and sets the writing reminders again (also when the time zone or the clock changes). */
 class BootReceiver : BroadcastReceiver() {
     override fun onReceive(ctx: Context, intent: Intent) {
-        RecapNotice.schedule(ctx)
+        WriteNotice.schedule(ctx)
         WidgetRenderer.refresh(ctx)
     }
 }

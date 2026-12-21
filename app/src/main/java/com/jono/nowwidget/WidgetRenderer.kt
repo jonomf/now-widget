@@ -212,6 +212,7 @@ object WidgetRenderer {
         if (ids.isNotEmpty()) mgr.updateAppWidget(ids, build(ctx, s))
         Notifier.update(ctx, s)
         listeners.forEach { it() }
+        WriteNotice.logChanged(ctx)
     }
 
     fun snapshot(ctx: Context): Snapshot {

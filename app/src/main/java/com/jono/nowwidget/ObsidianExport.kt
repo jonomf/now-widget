@@ -23,6 +23,10 @@ import com.jono.nowwidget.core.Trackers
 import com.jono.nowwidget.core.DiaryDay
 import com.jono.nowwidget.core.LinkKind
 import com.jono.nowwidget.core.ObsidianDay
+import com.jono.nowwidget.core.ObsidianUri
+import com.jono.nowwidget.core.WeekData
+import com.jono.nowwidget.core.WeekDay
+import com.jono.nowwidget.core.WeekNote
 import java.util.TimeZone
 import java.util.concurrent.CopyOnWriteArraySet
 import java.util.concurrent.atomic.AtomicBoolean
@@ -220,6 +224,9 @@ object ObsidianExport {
                 lastAttempted = HashMap(attempted)
                 write(ctx, keys, force = false)
             }
+            // A week whose list note was made follows its days.
+            attempted.keys.mapNotNull { parseKey(it) }.map { (y, m, d) -> WeekNote.key(y, m, d) }.distinct()
+                .filter { weekWritten(ctx, it) }.forEach { writeWeek(ctx, it) }
         } finally {
             lastAttempted = HashMap(attempted)
             writing.set(false)
@@ -422,6 +429,85 @@ object ObsidianExport {
         errors.addAll(dupes.map { "Duplicate: $it" })
         Prefs.setVaultWaiting(ctx, waiting)
         return report(ctx, written, unchanged, skipped, errors)
+    }
+
+    // --- Writing about a day or a week (WriteActivity, the reminders) ---
+
+    /** Before Obsidian opens: diary day [key]'s (now) note is current, by the usual path. Blocks; call off the main thread. */
+    fun prepareDay(ctx: Context, key: String) {
+        if (!phoneWrites(ctx)) {
+            val (y, m, d) = parseKey(key) ?: return
+            if (HubSync.configured(ctx)) sendToPc(ctx, listOf(DiaryDay.startOf(y, m, d)))
+            return
+        }
+        if (configured(ctx)) synchronized(lock) { write(ctx, listOf(key), force = false) }
+    }
+
+    /** Week [key]'s list note is written and current. Its title, or null when there's none (no vault, the PC writes, or refused). Blocks. */
+    fun prepareWeek(ctx: Context, key: String): String? = if (!configured(ctx) || !phoneWrites(ctx)) null else synchronized(lock) { writeWeek(ctx, key) }
+
+    /** The same in the background, when the weekly reminder shows. */
+    fun writeWeekSoon(ctx: Context, key: String) {
+        if (configured(ctx) && phoneWrites(ctx)) task(ctx, "Writing the week's list…") { writeWeek(ctx.applicationContext, key) }
+    }
+
+    private fun weekWritten(ctx: Context, key: String): Boolean = Store.WeekLedger(ctx).let {
+        it.hash(WeekNote.title(key)) != null || it.hash(WeekNote.otherTitle(key)) != null
+    }
+
+    /** Writes week [key]'s `(now week)` note into the vault's root by [WeekNote.write]'s rules: never over a note that isn't exactly this app's. */
+    private fun writeWeek(ctx: Context, key: String): String? {
+        val tree = Uri.parse(Prefs.vaultTree(ctx) ?: return null)
+        val root = Prefs.vaultRoot(ctx) ?: return null
+        val (y, m, d) = WeekNote.monday(key) ?: return null
+        val now = System.currentTimeMillis()
+        val lk = Lookups(ctx)
+        val his = Store.dayNoteFiles(ctx)
+        val monday = DiaryDay.startOf(y, m, d)
+        val days = (0..6).map { DiaryDay.add(monday, it) }.map { start ->
+            val data = dayData(ctx, lk, start, now)
+            val date = Triple(data.year, data.month, data.day)
+            // His own spelling of the note (2026-1-5 or 2026-01-05) when it's there.
+            WeekDay(data, ObsidianUri.dayNote(his, date)?.name?.dropLast(3) ?: ObsidianDay.key(date.first, date.second, date.third))
+        }
+        val end = DiaryDay.add(monday, 7)
+        val totals = Categories.categoryTotals(Store.spans(ctx, monday, end).map { Categories.piece(it) }, lk.parents, monday, end)
+        val hide = lk.acts.values.filter { it.archived }.map { it.id }.toSet()
+        val text = WeekNote.render(WeekData(days, Categories.items(totals, { lk.acts[it]?.name }, hide), lk.notes))
+        return when (val r = WeekNote.write(key, text, Store.WeekLedger(ctx), RealFolder(ctx, tree, root))) {
+            is WeekNote.Result.Written -> r.title
+            is WeekNote.Result.Unchanged -> r.title
+            is WeekNote.Result.Refused -> null.also { Prefs.setVaultError(ctx, r.why) }
+            is WeekNote.Result.Failed -> null.also { Prefs.setVaultError(ctx, "$key: " + r.why) }
+        }
+    }
+
+    /**
+     * Where one of his own notes is, by [pick] among the ones the index knows, checked to be there
+     * still; else among the files now in the vault's root and in the folders of the notes like it
+     * ([known]): one made since the last scan. Read only. Null: not there.
+     */
+    fun findHis(ctx: Context, known: List<ObsidianUri.Note>, pick: (List<ObsidianUri.Note>) -> ObsidianUri.Note?): String? {
+        val tree = Uri.parse(Prefs.vaultTree(ctx) ?: return null)
+        val root = Prefs.vaultRoot(ctx) ?: return null
+        val hit = pick(known)?.takeIf { n ->
+            try {
+                VaultAccess.nameOf(ctx, tree, n.docId) == n.name
+            } catch (e: Exception) {
+                false
+            }
+        }
+        if (hit != null) return ObsidianUri.path(hit, root)
+        val folders = known.map { it.docId.substringBeforeLast('/') }.filter { it.startsWith("$root/") }
+            .groupingBy { it }.eachCount().entries.sortedByDescending { it.value }.take(4).map { it.key }
+        val live = (listOf(root) + folders).distinct().flatMap { f ->
+            try {
+                VaultAccess.list(ctx, tree, f).filter { !it.isDir }.map { ObsidianUri.Note(it.docId, it.name) }
+            } catch (e: Exception) {
+                emptyList()
+            }
+        }
+        return pick(live)?.let { ObsidianUri.path(it, root) }
     }
 
     private fun sortKey(key: String): Long {

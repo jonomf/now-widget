@@ -94,7 +94,7 @@ data class DayRecap(
     val closedGaps: List<RecapRow.Gap> get() = gaps.filter { !it.open }
     val nothingToFix: Boolean get() = gaps.isEmpty() && unlabelled.isEmpty() && !moodMissing
     /**
-     * The evening notification shows only when this is true: a closed gap or an unlabelled entry.
+     * Whether there's something to fill in (the evening reminder's hint): a closed gap or an unlabelled entry.
      * The open stretch until now and a missing mood don't count on their own.
      */
     val notify: Boolean get() = logged && (closedGaps.isNotEmpty() || unlabelled.isNotEmpty())
@@ -125,8 +125,6 @@ object Recap {
     /** "No place" only counts for entries at least this long. */
     const val NO_PLACE_MIN_MS = 30L * MIN_MS
     val GAP_CHOICES = listOf(15, 30, 60)
-    /** 9:30pm, as minutes after midnight. */
-    const val DEFAULT_TIME = 21 * 60 + 30
     /** Idle stretches shorter than this aren't listed for flagging (a pause while switching). */
     const val IDLE_MIN_MS = 5L * MIN_MS
 
@@ -333,44 +331,6 @@ object Recap {
             counts.isEmpty() -> "How was today?"
             else -> "$counts · How was today?"
         }
-    }
-
-    /** The next time the recap is due: at [minuteOfDay] today, or tomorrow when that's past (a minute's margin). */
-    fun nextAt(now: Long, minuteOfDay: Int, tz: TimeZone = TimeZone.getDefault()): Long {
-        val m = minuteOfDay.coerceIn(0, 24 * 60 - 1)
-        val c = Calendar.getInstance(tz)
-        c.timeInMillis = now
-        c.set(Calendar.HOUR_OF_DAY, m / 60)
-        c.set(Calendar.MINUTE, m % 60)
-        c.set(Calendar.SECOND, 0)
-        c.set(Calendar.MILLISECOND, 0)
-        if (c.timeInMillis <= now + MIN_MS) c.add(Calendar.DAY_OF_YEAR, 1)
-        return c.timeInMillis
-    }
-
-    /** A run that was due this recently but didn't happen (phone off, app opened first) still runs. */
-    const val CATCH_UP_MS = 2L * 60 * MIN_MS
-
-    /** When the recap job should run: at [runAt], for the time it was due, [due]. */
-    data class Next(val runAt: Long, val due: Long)
-
-    /**
-     * Where to set the recap job. [fresh]: after a run or a settings change, the next time from now.
-     * Otherwise (app open, boot, update) keep a run that's still [pending] for a later [due], and run
-     * one that was missed by under [CATCH_UP_MS] right away. Null: keep what's set.
-     */
-    fun next(
-        now: Long, minuteOfDay: Int, due: Long, lastRun: Long, pending: Boolean, fresh: Boolean,
-        tz: TimeZone = TimeZone.getDefault(), slackMs: Long = 15L * MIN_MS,
-    ): Next? {
-        // The run for [due] is going on right now (it set lastRun moments ago): leave it be.
-        if (!fresh && due > 0L && lastRun >= due - slackMs && now - lastRun < MIN_MS) return null
-        if (!fresh && due > 0L) {
-            if (due <= now && lastRun < due && now - due < CATCH_UP_MS) return Next(now, due)
-            if (due > now && pending) return null
-        }
-        val at = nextAt(now, minuteOfDay, tz)
-        return Next(at, at)
     }
 
     /** Activity ids best first by [scores] (what he usually does at that time), then his own order. */

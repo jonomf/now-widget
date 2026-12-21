@@ -135,12 +135,16 @@ object Categories {
      * the Move activity, which has the note's own Exercise line).
      */
     fun line(totals: Map<Long, Long>, names: (Long) -> String?, hide: Set<Long> = emptySet()): String? {
-        val items = totals.entries.filter { it.value >= 60_000L && it.key !in hide }
-            .mapNotNull { (id, ms) -> names(id)?.trim()?.takeIf { it.isNotEmpty() }?.let { it to ms } }
-            .sortedWith(compareByDescending<Pair<String, Long>> { it.second }.thenBy { it.first.lowercase() })
+        val items = items(totals, names, hide)
         if (items.isEmpty()) return null
         return items.joinToString(" · ") { (n, ms) -> n + " " + formatDuration(ms) }
     }
+
+    /** The same as names and times, for the weekly note's list. */
+    fun items(totals: Map<Long, Long>, names: (Long) -> String?, hide: Set<Long> = emptySet()): List<Pair<String, Long>> =
+        totals.entries.filter { it.value >= 60_000L && it.key !in hide }
+            .mapNotNull { (id, ms) -> names(id)?.trim()?.takeIf { it.isNotEmpty() }?.let { it to ms } }
+            .sortedWith(compareByDescending<Pair<String, Long>> { it.second }.thenBy { it.first.lowercase() })
 
     /** The 4am that starts the week (Monday, as the weekly diary note's ISO week) holding the diary day at [dayStart]. */
     fun weekStart(dayStart: Long, tz: java.util.TimeZone = java.util.TimeZone.getDefault()): Long {

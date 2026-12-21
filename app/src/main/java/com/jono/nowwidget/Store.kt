@@ -43,7 +43,6 @@ import com.jono.nowwidget.core.Mood
 import com.jono.nowwidget.core.ObsidianDay
 import com.jono.nowwidget.core.ObsidianUri
 import com.jono.nowwidget.core.PALETTE
-import com.jono.nowwidget.core.Recap
 import com.jono.nowwidget.core.RecapSettings
 import com.jono.nowwidget.core.Schema
 import com.jono.nowwidget.core.StartShift
@@ -3017,24 +3016,31 @@ object Prefs {
         if (v == null) p(ctx).edit().remove("flow_state").commit() else p(ctx).edit().putString("flow_state", v).commit()
     }
 
-    // --- Evening recap ---
+    // --- Writing reminders and the recap ---
 
-    fun recapOn(ctx: Context): Boolean = p(ctx).getBoolean("recap_on", true)
-    fun setRecapOn(ctx: Context, on: Boolean) = p(ctx).edit().putBoolean("recap_on", on).apply()
-    /** Minutes after midnight (default 9:30pm). */
-    fun recapTime(ctx: Context): Int = p(ctx).getInt("recap_time", Recap.DEFAULT_TIME)
-    fun setRecapTime(ctx: Context, v: Int) = p(ctx).edit().putInt("recap_time", v).apply()
+    /** Which reminders are on and when (see [WriteReminder]). The old silent recap notification's on/off choice lives on as [gapHints]. */
+    fun writeSettings(ctx: Context): WriteReminder.Settings = p(ctx).let {
+        WriteReminder.Settings(
+            dayOn = it.getBoolean("write_day_on", true), dayMinute = it.getInt("write_day_time", WriteReminder.DEFAULT_DAY),
+            weekOn = it.getBoolean("write_week_on", true), weekMinute = it.getInt("write_week_time", WriteReminder.DEFAULT_WEEK),
+        )
+    }
+    fun setWriteSettings(ctx: Context, s: WriteReminder.Settings) = p(ctx).edit()
+        .putBoolean("write_day_on", s.dayOn).putInt("write_day_time", s.dayMinute)
+        .putBoolean("write_week_on", s.weekOn).putInt("write_week_time", s.weekMinute).commit().let { }
+    /** What was reminded about and what's put off; null until the reminders first ran. */
+    fun writeState(ctx: Context): WriteReminder.State? = p(ctx).getString("write_state", null)?.let { WriteReminder.State.decode(it) }
+    fun setWriteState(ctx: Context, s: WriteReminder.State) = p(ctx).edit().putString("write_state", s.encode()).commit().let { }
+
+    /** Whether the evening reminder says "2 gaps to fill first". */
+    fun gapHints(ctx: Context): Boolean = p(ctx).getBoolean("recap_on", true)
+    fun setGapHints(ctx: Context, on: Boolean) = p(ctx).edit().putBoolean("recap_on", on).apply()
     fun recapSettings(ctx: Context): RecapSettings = RecapSettings(
         minGapMinutes = p(ctx).getInt("recap_min_gap", 30),
         countNoPlace = p(ctx).getBoolean("recap_no_place", true),
     )
     fun setRecapMinGap(ctx: Context, v: Int) = p(ctx).edit().putInt("recap_min_gap", v).apply()
     fun setRecapNoPlace(ctx: Context, on: Boolean) = p(ctx).edit().putBoolean("recap_no_place", on).apply()
-    /** When the scheduled recap run is due, and when one last ran (ms), so a missed run catches up. */
-    fun recapDue(ctx: Context): Long = p(ctx).getLong("recap_due", 0L)
-    fun setRecapDue(ctx: Context, v: Long) = p(ctx).edit().putLong("recap_due", v).apply()
-    fun recapLastRun(ctx: Context): Long = p(ctx).getLong("recap_last_run", 0L)
-    fun setRecapLastRun(ctx: Context, v: Long) = p(ctx).edit().putLong("recap_last_run", v).commit().let { }
 
     // --- Obsidian vault ---
 

@@ -272,50 +272,6 @@ class RecapTest {
     }
 
     @Test
-    fun nextAtIsTodayOrTomorrow() {
-        val nine30 = Recap.DEFAULT_TIME
-        assertEquals(t(21, 30), Recap.nextAt(t(20), nine30, la))
-        assertEquals(t(45, 30), Recap.nextAt(t(21, 30), nine30, la))
-        assertEquals(t(45, 30), Recap.nextAt(t(22), nine30, la))
-        // Right at the time (within a minute): tomorrow, so a finished run doesn't fire again.
-        assertEquals(t(45, 30), Recap.nextAt(t(21, 29) + 30_000L, nine30, la))
-    }
-
-    @Test
-    fun nextAtKeepsTheClockTimeAcrossTheClockChange() {
-        // US clocks go back on 2026-11-01.
-        val c = Calendar.getInstance(la).apply { clear(); set(2026, 9, 31, 22, 0, 0) }
-        val next = Recap.nextAt(c.timeInMillis, Recap.DEFAULT_TIME, la)
-        val n = Calendar.getInstance(la).apply { timeInMillis = next }
-        assertEquals(1, n.get(Calendar.DAY_OF_MONTH))
-        assertEquals(21, n.get(Calendar.HOUR_OF_DAY))
-        assertEquals(30, n.get(Calendar.MINUTE))
-    }
-
-    @Test
-    fun theJobKeepsAPendingRunAndCatchesUpAMissedOne() {
-        val time = Recap.DEFAULT_TIME
-        val due = t(21, 30)
-        // App opened in the afternoon with tonight's run set: keep it.
-        assertNull(Recap.next(t(15), time, due, lastRun = t(-3), pending = true, fresh = false, tz = la))
-        // Not set any more (after a restart): set it again.
-        assertEquals(Recap.Next(due, due), Recap.next(t(15), time, due, lastRun = 0L, pending = false, fresh = false, tz = la))
-        // Opened at 9:40pm before the run happened: run now, for 9:30.
-        assertEquals(Recap.Next(t(21, 40), due), Recap.next(t(21, 40), time, due, lastRun = 0L, pending = true, fresh = false, tz = la))
-        // Missed by more than two hours: tomorrow.
-        assertEquals(t(45, 30), Recap.next(t(23, 45), time, due, lastRun = 0L, pending = false, fresh = false, tz = la)!!.runAt)
-        // Already ran: tomorrow.
-        assertEquals(t(45, 30), Recap.next(t(21, 40), time, due, lastRun = t(21, 31), pending = false, fresh = false, tz = la)!!.runAt)
-        // After a run or a new time: from now.
-        assertEquals(t(45, 30), Recap.next(t(21, 30) + 5_000L, time, due, lastRun = t(21, 30), pending = false, fresh = true, tz = la)!!.runAt)
-        assertEquals(t(22), Recap.next(t(15), 22 * 60, due, lastRun = 0L, pending = true, fresh = true, tz = la)!!.runAt)
-        // The run is going on right now (it just set lastRun): leave it.
-        assertNull(Recap.next(t(21, 31) + 20_000L, time, due, lastRun = t(21, 31), pending = true, fresh = false, tz = la))
-        // First ever.
-        assertEquals(due, Recap.next(t(15), time, 0L, 0L, pending = false, fresh = false, tz = la)!!.runAt)
-    }
-
-    @Test
     fun rankActsByScoreThenOrder() {
         val acts = listOf(
             Act(work, "Work", "", 0, 0, true, "", false),

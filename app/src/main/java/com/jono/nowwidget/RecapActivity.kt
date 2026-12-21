@@ -38,6 +38,7 @@ import com.jono.nowwidget.core.Sleep
 import com.jono.nowwidget.core.SleepLine
 import com.jono.nowwidget.core.Tracker
 import com.jono.nowwidget.core.TrackerPreset
+import com.jono.nowwidget.core.WriteReminder
 import java.util.Calendar
 import java.util.TimeZone
 import java.util.concurrent.ExecutorService
@@ -151,6 +152,14 @@ class RecapActivity : Activity() {
         col.addView(headLine)
         dayChips = WrapLayout(this)
         col.addView(dayChips)
+        // Write couldn't open his note: why.
+        intent.getStringExtra(EXTRA_MESSAGE)?.takeIf { it.isNotBlank() }?.let { why ->
+            col.addView(TextView(this).apply {
+                text = why
+                textSize = 15f
+                setPadding(0, dp(4), 0, dp(8))
+            })
+        }
         summary = note("")
         col.addView(summary)
         list = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
@@ -175,8 +184,6 @@ class RecapActivity : Activity() {
         root.addView(ScrollView(this).apply { addView(col) }, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f))
         root.addView(undoBar)
         setContentView(root)
-        // He's looking at it: the notification has done its job.
-        RecapNotice.cancel(this)
     }
 
     /** The widget, the hub or another screen changed the log: show it as it is now. */
@@ -190,6 +197,8 @@ class RecapActivity : Activity() {
 
     override fun onPause() {
         WidgetRenderer.listeners.remove(changed)
+        // The reminder's "2 gaps to fill first" as it is now.
+        WriteNotice.redraw(this)
         super.onPause()
     }
 
@@ -239,7 +248,7 @@ class RecapActivity : Activity() {
         val ranks = Store.linkRanks(this, now)
         val trackers = Store.allTrackers(this)
         return Data(
-            recap = RecapNotice.recap(this, d, now),
+            recap = WriteNotice.recap(this, d, now),
             acts = Store.allActs(this).associateBy { it.id },
             links = links.associateBy { it.id },
             places = CheckIn.flowLinks(links, LinkKind.PLACE),
@@ -295,6 +304,10 @@ class RecapActivity : Activity() {
                 }
             })
         }
+        dayChips.addView(chip("Write ↗", false) {
+            val (y, m, dd) = DiaryDay.date(day)
+            startActivity(WriteActivity.intent(this, WriteReminder.Item(WriteReminder.DAY, ObsidianDay.key(y, m, dd))))
+        }.apply { contentDescription = "Write about this day in Obsidian" })
         summary.text = when {
             !r.logged && r.rows.isEmpty() -> "Nothing logged this day."
             r.nothingToFix -> "Nothing to fix."
@@ -805,7 +818,7 @@ class RecapActivity : Activity() {
                 save {
                     Store.inTx(this) {
                         // Only if the day still has no feeling (the widget may have added one meanwhile).
-                        val r = RecapNotice.recap(this, forDay)
+                        val r = WriteNotice.recap(this, forDay)
                         if (!r.moodMissing) throw Stale()
                         val id = Store.addMoment(this, at, "", text, m.id, emptyList(), null)
                         UndoStep("Saved " + moodFace(m) + " for the day", listOf(UndoOp.RemoveMoment(id, Store.momentById(this, id))))
@@ -880,6 +893,8 @@ class RecapActivity : Activity() {
 
     companion object {
         const val EXTRA_DAY = "day"
+        /** One line to show at the top. */
+        const val EXTRA_MESSAGE = "message"
         private const val UNDO_MS = 10_000L
         private const val MAX_ACTS = 29
         private const val MAX_PLACES = 10

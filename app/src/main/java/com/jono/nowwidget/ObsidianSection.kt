@@ -45,7 +45,7 @@ class ObsidianSection(private val a: Activity) {
         view.addView(a.heading("Obsidian"))
         view.addView(a.note(
             "Writes one note per day, like 2026-11-17 (now), into your vault, so your log shows up next to your daily notes. " +
-                "It only ever writes its own (now) notes, and never reads them back. Everything stays on this phone and Obsidian Sync carries it on."
+                "It only ever writes its own (now) notes (and a (now week) list on Sundays), and never reads them back. Everything stays on this phone and Obsidian Sync carries it on."
         ))
         pick = button("Choose vault folder") { choose() }
         view.addView(pick)
@@ -86,20 +86,28 @@ class ObsidianSection(private val a: Activity) {
             "Off: days that only have Daylio check-ins (2019 to 2021) stay in the app. If you turn it on, tap Write all days to make those notes."
         ))
 
+        view.addView(a.label("Add this line to your daily note template"))
+        copyLine(DAILY_LINE)
+        view.addView(a.note("Put it where you want the day's list in the note that \"Daily notes: Open today's daily note\" makes; Obsidian fills in the date."))
+
         view.addView(a.label("Add this line to your _templates/index template"))
+        copyLine(TEMPLATE_LINE)
+        view.addView(a.note("Put it where the (VRChat) note is embedded. The app never edits your templates or your own notes."))
+        refresh()
+    }
+
+    /** A line to paste into a template, and its Copy button. */
+    private fun copyLine(line: String) {
         view.addView(TextView(a).apply {
-            text = TEMPLATE_LINE
+            text = line
             textSize = 14f
             setTextIsSelectable(true)
             setPadding(0, a.dp(2), 0, a.dp(4))
         })
         view.addView(button("Copy") {
-            a.getSystemService(ClipboardManager::class.java)
-                ?.setPrimaryClip(ClipData.newPlainText("Obsidian template line", TEMPLATE_LINE))
+            a.getSystemService(ClipboardManager::class.java)?.setPrimaryClip(ClipData.newPlainText("Obsidian template line", line))
             Toast.makeText(a, "Copied", Toast.LENGTH_SHORT).show()
         })
-        view.addView(a.note("Put it where the (VRChat) note is embedded. The app never edits your templates or your own notes."))
-        refresh()
     }
 
     private fun button(label: String, onTap: () -> Unit) = Button(a).apply {
@@ -381,6 +389,9 @@ class ObsidianSection(private val a: Activity) {
 
     companion object {
         const val REQUEST_VAULT = 6
+
+        /** What goes in his daily note template (Obsidian's core Daily notes, with its own date variable), exactly. */
+        const val DAILY_LINE = "![[{{date:YYYY-M-D}} (now)]]"
 
         /** What goes in `_templates/index template`, exactly. */
         val TEMPLATE_LINE = "![[<% tp.date.now(\"YYYY-M-D\") %> (now)]]"

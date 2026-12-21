@@ -50,7 +50,7 @@ class MainActivity : Activity() {
     private lateinit var calendar: CalendarSection
     private lateinit var toggl: TogglSection
     private lateinit var hub: HubSection
-    private lateinit var recap: RecapSection
+    private lateinit var write: WriteSection
     private var periodDays = 1
     private lateinit var catButtons: List<Button>
     private lateinit var catStats: LinearLayout
@@ -200,9 +200,9 @@ class MainActivity : Activity() {
             startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:$packageName")))
         })
 
-        // --- Evening recap ---
-        recap = RecapSection(this)
-        col.addView(recap.view)
+        // --- Writing reminders ---
+        write = WriteSection(this)
+        col.addView(write.view)
 
         // --- Data ---
         col.addView(heading("Your data"))
@@ -276,8 +276,8 @@ class MainActivity : Activity() {
         TogglExport.onAppOpen(this)
         HubSync.onAppOpen(this)
         HubSync.schedulePoll(this)
-        RecapNotice.schedule(this)
-        recap.refresh()
+        WriteNotice.schedule(this)
+        write.refresh()
         toggl.refresh()
         hub.refresh()
         // Access may have been changed in App info while away.

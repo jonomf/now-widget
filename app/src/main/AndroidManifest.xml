@@ -20,6 +20,8 @@
     <!-- The Widget Updater, which checks for new builds and installs them. -->
     <queries>
         <package android:name="com.jono.widgetupdater" />
+        <!-- Write opens your own note there. -->
+        <package android:name="md.obsidian" />
     </queries>
 
     <application
@@ -44,7 +46,15 @@
         </activity>
 
         <activity android:name=".TimelineActivity" android:exported="false" />
-        <!-- The evening recap: fill in the day's gaps. Opened from its notification, the app and the panel. -->
+        <!-- Write: brings the day's (now) note up to date, then opens your own note in Obsidian. -->
+        <activity
+            android:name=".WriteActivity"
+            android:configChanges="orientation|screenSize|screenLayout|keyboardHidden"
+            android:excludeFromRecents="true"
+            android:exported="false"
+            android:taskAffinity=""
+            android:theme="@style/Panel" />
+        <!-- The evening recap: fill in the day's gaps. Opened from the reminder, the app and the panel. -->
         <activity android:name=".RecapActivity" android:exported="false" />
         <activity android:name=".ManageActivity" android:exported="false" />
         <!-- Daylio import. Kept alive on rotation so a long import isn't restarted. -->
@@ -123,6 +133,9 @@
             <intent-filter>
                 <action android:name="android.intent.action.BOOT_COMPLETED" />
                 <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
+                <!-- The writing reminders are set by the phone's own clock. -->
+                <action android:name="android.intent.action.TIMEZONE_CHANGED" />
+                <action android:name="android.intent.action.TIME_SET" />
             </intent-filter>
         </receiver>
         <!-- Writes the Obsidian notes about a minute after the last change (plain JobScheduler). -->
@@ -160,11 +173,10 @@
             android:name=".FlowJob"
             android:exported="false"
             android:permission="android.permission.BIND_JOB_SERVICE" />
-        <!-- The evening recap notification, once a day at the time you set (plain JobScheduler, no exact alarm). -->
-        <service
-            android:name=".RecapJob"
-            android:exported="false"
-            android:permission="android.permission.BIND_JOB_SERVICE" />
+        <!-- The writing reminders' alarms (no exact ones) and their Later and Skip. -->
+        <receiver
+            android:name=".WriteReceiver"
+            android:exported="false" />
         <!-- App-icon long-press "Claude session" shortcut (ClaudeLink.syncShortcut) opens this. -->
         <activity
             android:name=".ClaudeLinkActivity"
