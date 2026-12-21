@@ -72,6 +72,9 @@ Fields by kind (ids of other records are global ids; the "doing nothing" activit
   `status` `todo`, `doing`, `paused`, `done` or `skipped`; `started` and `ended` (ms or null); `entry` (the
   global id of the Now entry it was logged as, or null). Made by Now and by Backplan; the newest
   version wins. No record means `todo`.
+- `follow` (optional, on a `step` record): `true` when the device that marked it wants the phone's Now to
+  follow: for `doing`, switch what's on to this step; for `done` or `skipped`, end this step's entry if
+  it's what's on. Backplan sets it; the phone never does. Missing means `false`.
 - An `entry` made for a step also has `plan`: `"<plan id>/<step key>"`. Entries without a step leave the key
   out, so their records and hashes are what they were before plans.
 
@@ -86,6 +89,20 @@ Plans and progress, the rules every device follows:
 - Steps whose `who` doesn't include `me` aren't offered as something to do. `buffer` steps aren't either.
 - A device that doesn't know `plan` and `step` skips them. It must keep them if it rewrites the sheet.
 - A plan is stale 12 hours after its `deadline`: devices stop offering it, whatever its `state`.
+
+Following another device's taps (the phone only):
+
+- On taking in a `step` record from another device whose status differs from the phone's last one, with
+  `follow: true`, and `v` at most 30 minutes old:
+  - `doing`: unless what's on is already this step's entry, start the step's entry as if Doing it was
+    tapped, from `started` (or the end of what's on, if that's later; never in the future). Write the
+    step record back with `entry` set.
+  - `done` or `skipped`: if what's on is this step's entry, end it at `ended` (not before its start)
+    and go idle, as Done does.
+  - `paused`, `todo`: nothing.
+- It never prompts: Backplan asks before setting `follow` when something else is on.
+- While a plan is live (active, not stale, a step of `me` due or starting within the hour), the phone
+  pulls about every two minutes instead of every 15.
 
 Who makes what: entries and moments come from every device. Activities, links, trackers, moods and
 feeling words (`tag`) are made on the phone and can be edited on the PC (copy the latest version, change only the edited
