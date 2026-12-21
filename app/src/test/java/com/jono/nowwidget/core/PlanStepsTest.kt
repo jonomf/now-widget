@@ -170,8 +170,12 @@ class PlanStepsTest {
         assertEquals(PlanSteps.Phase.PAUSED, o.phase)
         assertEquals(listOf("Resume", "Done", "Skip"), o.buttons.map { it.label })
         // Started in Backplan (no entry): it's being done, whatever was logged before that.
-        assertTrue(PlanSteps.onIt(doing, entry(3, t0)))
-        assertTrue(PlanSteps.onIt(doing, null))
+        val there = doing.copy(entryId = null)
+        assertTrue(PlanSteps.onIt(there, entry(3, t0)))
+        assertFalse(PlanSteps.onIt(there, entry(8, t0 + 9 * m)))
+        assertTrue(PlanSteps.onIt(there, null))
+        // Its entry was deleted: what was on before runs on, and the step waits.
+        assertFalse(PlanSteps.onIt(doing, entry(3, t0)))
     }
 
     @Test

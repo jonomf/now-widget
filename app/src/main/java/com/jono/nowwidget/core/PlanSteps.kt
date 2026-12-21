@@ -104,12 +104,14 @@ object PlanSteps {
 
     /**
      * Whether [st] is really what's being done, given the [latest] entry (idle included): a device that
-     * doesn't know plans may have switched without pausing the step, which then only shows as paused.
+     * doesn't know plans may have switched without pausing the step, which then only shows as paused
+     * (so does one whose entry was deleted). One with no entry (started in Backplan) is being done
+     * until something else starts.
      */
     fun onIt(st: StepState?, latest: Entry?): Boolean {
         if (st == null || st.status != StepStatus.DOING) return false
         if (latest == null || latest.plan == st.ref) return true
-        return latest.start <= (st.started ?: Long.MAX_VALUE)
+        return st.entryId == null && st.entryGid == null && latest.start <= (st.started ?: Long.MAX_VALUE)
     }
 
     enum class Phase { CURRENT, LATE, PAUSED, DOING, FINISHED }

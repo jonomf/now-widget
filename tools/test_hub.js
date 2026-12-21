@@ -379,6 +379,30 @@ test('setup after compactions with the log gone makes a fresh log and moves the 
   assert.strictEqual(w.props.get('EPOCH'), '2');
 });
 
+test('plans and steps: ids shared by every device keep their newest version through a compaction', () => {
+  const w = makeWorld();
+  const bp = new Device(w, 'bp-a'), ph = new Device(w, 'ph-b');
+  const plan = 'backplan:p:x', step = 'backplan:s:x/a';
+  bp.edit(plan, { k: 'plan', name: 'Trip', state: 'active', steps: [{ key: 'a', title: 'Pack', start: 1, end: 2, kind: 'task', who: ['me'] }] });
+  bp.edit(step, { k: 'step', plan: 'x', step: 'a', status: 'todo', started: null, ended: null, entry: null });
+  bp.sync(); ph.sync();
+  ph.edit('ph-b:e:1', { k: 'entry', act: 'idle', start: 1, plan: 'x/a' });
+  ph.edit(step, { k: 'step', plan: 'x', step: 'a', status: 'doing', started: 1, ended: null, entry: 'ph-b:e:1' });
+  ph.sync();
+  ph.edit(step, { k: 'step', plan: 'x', step: 'a', status: 'done', started: 1, ended: 2, entry: 'ph-b:e:1' });
+  ph.sync();
+  w.ctx.compact();
+  const late = new Device(w, 'pc-c');
+  late.sync(); bp.sync();
+  for (const d of [late, bp]) {
+    assert.strictEqual(d.store.get(step).status, 'done');
+    assert.strictEqual(d.store.get(step).entry, 'ph-b:e:1');
+    assert.strictEqual(d.store.get('ph-b:e:1').plan, 'x/a');
+    assert.deepStrictEqual(Object.keys(d.store.get(plan).steps[0]).sort(), ['end', 'key', 'kind', 'start', 'title', 'who']);
+  }
+  assert.strictEqual(w.log().rows.filter(r => r[2] === step).length, 1, 'one row left per step');
+});
+
 test('random: three devices, edits, deletions, paging and compactions in any order converge on the newest of everything', () => {
   let seed = 12345;
   const rnd = n => { seed = (seed * 1103515245 + 12345) & 0x7fffffff; return seed % n; };

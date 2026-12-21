@@ -827,7 +827,7 @@ object Store {
 
     /**
      * Doing it: a new entry with the step's title, on the best activity ([PlanSteps.activity]), with
-     * Mom when the step has her lane ([PlanSteps.momLink]) and the last place (the check-in after a
+     * Mom when the step has the mom lane ([PlanSteps.momLink]) and the last place (the check-in after a
      * switch has nothing else to ask). The step before it is finished, any other is paused. False
      * when nothing changed (it's on already, or the plan is gone).
      */
