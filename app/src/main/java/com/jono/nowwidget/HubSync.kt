@@ -19,6 +19,7 @@ import com.jono.nowwidget.core.IDLE
 import com.jono.nowwidget.core.Json
 import com.jono.nowwidget.core.ObsidianDay
 import com.jono.nowwidget.core.PALETTE
+import com.jono.nowwidget.core.PlanFollow
 import com.jono.nowwidget.core.PlanSteps
 import com.jono.nowwidget.core.StepState
 import com.jono.nowwidget.core.StepStatus
@@ -242,6 +243,7 @@ object HubSync {
             }
             try {
                 if (!HubJob.active) scheduleAgain(app)
+                scheduleFast(app)
             } catch (e: Exception) {
                 HubPrefs.setError(app, e.message ?: e.javaClass.simpleName)
             }
@@ -554,7 +556,11 @@ object HubSync {
     private class Taken(var applied: Int = 0, var skipped: Int = 0, val kept: ArrayList<String> = ArrayList(), var resend: Boolean = false) {
         /** Activities taken in whose `parents` are set after every record is in ([finishActs]), so a parent made in the same run is found. */
         val acts = ArrayList<HubActParents.Pending>()
+        /** Step records that ask the phone to follow ([PlanFollow.asks]), acted on once every record is in. */
+        val follow = ArrayList<Following>()
     }
+
+    private class Following(val key: String, val v: Long, val state: StepState)
 
     /** Applies the newest version of each record from other devices. */
     /**
@@ -579,7 +585,7 @@ object HubSync {
             if (letter == HubRecords.DAY) continue
             val v = HubRecords.long(r, "v") ?: 0L
             if (letter == HubRecords.PLAN || letter == HubRecords.STEP) {
-                applyPlanOrStep(ctx, ids, letter, gid, v, r)?.let { if (it) taken.applied++ else taken.skipped++ }
+                applyPlanOrStep(ctx, ids, letter, gid, v, r, taken)?.let { if (it) taken.applied++ else taken.skipped++ }
                 continue
             }
             val have = ids.rows[gid]
@@ -615,7 +621,30 @@ object HubSync {
             if (ok) taken.applied++ else taken.skipped++
         }
         finishActs(ctx, ids, taken)
+        follow(ctx, taken)
         return taken
+    }
+
+    /**
+     * Another device's taps on steps that asked to be followed: Now starts or ends the step's entry,
+     * oldest record first. Each record acts once ([PlanFollow.key] is remembered), so a re-send never
+     * acts again. The run's redraw shows it.
+     */
+    private fun follow(ctx: Context, taken: Taken) {
+        if (taken.follow.isEmpty()) return
+        try {
+            Prefs.setPlanFollowed(ctx, PlanFollow.remember(Prefs.planFollowed(ctx), taken.follow.map { it.key }))
+            for (f in taken.follow.sortedBy { it.v }) {
+                val now = System.currentTimeMillis()
+                when (val act = PlanFollow.decide(f.state, Store.latestEntry(ctx), now)) {
+                    is PlanFollow.Start -> Store.followStart(ctx, act.ref, act.at, now)
+                    is PlanFollow.End -> Store.followEnd(ctx, act.ref, act.at)
+                    null -> Unit
+                }
+            }
+        } catch (e: Exception) {
+            HubPrefs.setError(ctx, "Couldn't follow a step marked elsewhere: ${e.message ?: e.javaClass.simpleName}")
+        }
     }
 
     /**
@@ -847,7 +876,7 @@ object HubSync {
      * A Backplan plan, or the progress on one of its steps: the newest version is kept as it came. A
      * step tapped here and not sent yet wins (it goes out with a newer version). Null: nothing new.
      */
-    private fun applyPlanOrStep(ctx: Context, ids: Ids, letter: Char, gid: String, v: Long, r: Map<String, Any?>): Boolean? {
+    private fun applyPlanOrStep(ctx: Context, ids: Ids, letter: Char, gid: String, v: Long, r: Map<String, Any?>, taken: Taken? = null): Boolean? {
         val dev = HubRecords.str(r, "dev") ?: ""
         val del = HubRecords.bool(r, "del")
         try {
@@ -867,7 +896,12 @@ object HubSync {
             val state = if (!del) PlanSteps.state(r) { g -> ids.local(HubRecords.ENTRY, g)?.takeIf { Store.entryById(ctx, it) != null } }
             else Store.stepStates(ctx).values.firstOrNull { HubRecords.stepId(it.plan, it.step) == gid }?.let { StepState(it.plan, it.step, StepStatus.TODO) }
             if (state == null) return if (del) null else false
+            // [taken] is null while restoring: what a restore takes in never starts or ends anything.
+            val had = if (taken != null && !del) Store.stepStates(ctx)[state.ref] else null
             Store.hubPutStep(ctx, state, v, dev)
+            if (taken != null && !del && PlanFollow.asks(r, ids.dev, state, had, Prefs.planFollowed(ctx).toSet(), System.currentTimeMillis())) {
+                taken.follow.add(Following(PlanFollow.key(gid, v, dev), v, state))
+            }
             return true
         } catch (e: Exception) {
             HubPrefs.setError(ctx, "Couldn't take in a plan: ${e.message ?: e.javaClass.simpleName}")
@@ -1341,12 +1375,41 @@ object HubSync {
         return out
     }
 
+    /**
+     * While a plan is live ([PlanFollow.fast]), one more pull about every two minutes: a one-off job
+     * (network required) that sets the next when it's done. Nothing live: none waits, and the
+     * 15-minute poll carries on alone. No exact alarm. [chain]: from the fast job itself, once it's
+     * finished (it may still be listed as waiting).
+     */
+    fun scheduleFast(ctx: Context, chain: Boolean = false) {
+        try {
+            val scheduler = ctx.getSystemService(JobScheduler::class.java) ?: return
+            val now = System.currentTimeMillis()
+            val live = configured(ctx) && PlanFollow.fast(Store.livePlans(ctx, now), Store.stepStates(ctx), now)
+            val waiting = scheduler.getPendingJob(HubJob.FAST_ID) != null
+            if (!live) {
+                if (waiting) scheduler.cancel(HubJob.FAST_ID)
+                return
+            }
+            if (waiting && !chain) return
+            scheduler.schedule(
+                JobInfo.Builder(HubJob.FAST_ID, ComponentName(ctx, HubJob::class.java))
+                    .setMinimumLatency(PlanFollow.FAST_MS)
+                    .setRequiredNetworkType(JobInfo.NETWORK_TYPE_ANY)
+                    .build()
+            )
+        } catch (e: Exception) {
+            HubPrefs.setError(ctx, "Couldn't schedule the quicker sync for a plan: ${e.message ?: e.javaClass.simpleName}")
+        }
+    }
+
     /** Keeps the phone up to date with other devices' changes while the app isn't open. */
     fun schedulePoll(ctx: Context) {
         try {
             val scheduler = ctx.getSystemService(JobScheduler::class.java) ?: return
             if (!configured(ctx)) {
                 scheduler.cancel(HubJob.POLL_ID)
+                scheduler.cancel(HubJob.FAST_ID)
                 return
             }
             if (scheduler.getPendingJob(HubJob.POLL_ID) != null) return
@@ -1363,7 +1426,7 @@ object HubSync {
     }
 }
 
-/** The hub sync's job: a few seconds after a change, and every 15 minutes to take in other devices' changes. Needs a network. */
+/** The hub sync's job: a few seconds after a change, every 15 minutes to take in other devices' changes, and about every 2 while a plan is live. Needs a network. */
 class HubJob : JobService() {
     override fun onStartJob(params: JobParameters): Boolean {
         val app = applicationContext
@@ -1376,6 +1439,7 @@ class HubJob : JobService() {
                 active = false
                 HubSync.scheduleAgain(app)
                 HubSync.schedulePoll(app)
+                HubSync.scheduleFast(app, chain = params.jobId == FAST_ID)
             }
         }.start()
         return true
@@ -1387,6 +1451,8 @@ class HubJob : JobService() {
         // 4201-4207 are taken by the other jobs (CheckIn uses 4206 and 4207).
         const val JOB_ID = 4211
         const val POLL_ID = 4212
+        /** The quicker pull while a plan is live (4213 was an old job's; 4214 is the plan's redraw). */
+        const val FAST_ID = 4215
 
         @Volatile var active = false
 

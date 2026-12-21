@@ -831,7 +831,31 @@ object Store {
      * switch has nothing else to ask). The step before it is finished, any other is paused. False
      * when nothing changed (it's on already, or the plan is gone).
      */
-    fun startStep(ctx: Context, ref: String, now: Long = System.currentTimeMillis()): Boolean {
+    fun startStep(ctx: Context, ref: String, now: Long = System.currentTimeMillis()): Boolean = beginStep(ctx, ref, now, now, follow = false)
+
+    /**
+     * Another device marked [ref] doing and asked to be followed ([PlanFollow]): its entry starts at
+     * [at] as Doing it would make it, ending what's on, and the step goes back out with it. No undo:
+     * the tap wasn't made here.
+     */
+    fun followStart(ctx: Context, ref: String, at: Long, now: Long = System.currentTimeMillis()): Boolean = beginStep(ctx, ref, at, now, follow = true)
+
+    /** Another device marked [ref] done or skipped and asked to be followed: its entry, if it's what's on, ends at [at], as Done does. */
+    fun followEnd(ctx: Context, ref: String, at: Long): Boolean {
+        val did = tx(ctx) {
+            val cur = latest(ctx)
+            if (cur == null || cur.plan != ref || cur.activityId == IDLE) return@tx false
+            insert(ctx, IDLE, maxOf(at, cur.start))
+            true
+        }
+        if (did) {
+            lastTapAct = -1L
+            Prefs.setPlanUndo(ctx, null)
+        }
+        return did
+    }
+
+    private fun beginStep(ctx: Context, ref: String, at: Long, now: Long, follow: Boolean): Boolean {
         var undo: PlanSteps.Undo? = null
         var putRight = false
         val done = tx(ctx) {
@@ -839,7 +863,7 @@ object Store {
             val (_, step) = PlanSteps.find(plans, ref) ?: return@tx false
             var cur = latest(ctx)
             // "Next" by mistake, then the step before again: the mistake goes, and that one runs on.
-            val mistake = freshStepStart(ctx, cur, now)
+            val mistake = if (follow) null else freshStepStart(ctx, cur, now)
             if (mistake != null && cur != null && mistake.ref != ref && mistake.changes.any { it.before != null && it.after.ref == ref } && !latestHoldsMoments(ctx, cur)) {
                 putBackSteps(ctx, mistake)
                 deleteEntry(ctx, cur.id)
@@ -852,19 +876,20 @@ object Store {
             val byTitle = FreeWrite.category(step.title, acts, FreeWrite.lastActivityFor(step.title, titleUses(ctx)), Prefs.calRules(ctx), NO_OTHER)
                 .takeIf { it != NO_OTHER }
             val act = PlanSteps.activity(step, acts, byTitle) ?: otherActivity(ctx)
-            val id = insert(ctx, act, now, LogRules.contextForNew(act, lastContext(ctx)), step.title, plan = ref)
+            val id = insert(ctx, act, at, LogRules.contextForNew(act, lastContext(ctx)), step.title, plan = ref)
             val aliases = vaultAliases(ctx)
             val all = allLinks(ctx)
             val mom = PlanSteps.momLink(step, all.map { LinkEntry(it.id, it.title, it.kind, aliases[it.id].orEmpty(), it.uses, it.archived, it.pinned) })
             val flow = Prefs.flowSettings(ctx)
             val place = if (!flow.where || !flow.keepDefaults) null else CheckInFlow.defaultPlace(
-                null, lastPlaceBefore(ctx, Entry(id, act, now)), all.filter { it.kind == LinkKind.PLACE && !it.archived }.map { it.id }.toSet(),
+                null, lastPlaceBefore(ctx, Entry(id, act, at)), all.filter { it.kind == LinkKind.PLACE && !it.archived }.map { it.id }.toSet(),
             )
             val links = setOfNotNull(mom, place)
             writeLinks(ctx, id, links)
-            val wrote = PlanSteps.start(plans, states, ref, now).map { if (it.ref == ref) it.copy(entryId = id, entryGid = null) else it }
+            val wrote = PlanSteps.start(plans, states, ref, at)
+                .map { if (it.ref == ref) it.copy(entryId = id, entryGid = null, started = if (follow) at else it.started) else it }
             writeSteps(ctx, wrote)
-            undo = PlanSteps.Undo(PlanSteps.Tap.DO, ref, now, id, links, wrote.map { PlanSteps.Change(states[it.ref], it) })
+            undo = if (follow) null else PlanSteps.Undo(PlanSteps.Tap.DO, ref, now, id, links, wrote.map { PlanSteps.Change(states[it.ref], it) })
             true
         }
         lastTapAct = -1L
@@ -2968,6 +2993,9 @@ object Prefs {
     /** The last tap on a plan's step, while it can be undone; the step "Something else" hides; and whether titles show on the lock screen. */
     fun planUndo(ctx: Context): PlanSteps.Undo? = PlanSteps.Undo.decode(p(ctx).getString("plan_undo", null))
     fun setPlanUndo(ctx: Context, u: PlanSteps.Undo?) = p(ctx).edit().putString("plan_undo", u?.encode()).commit().let { }
+    /** The step records that acted on Now here ([PlanFollow.key]), so none acts twice. */
+    fun planFollowed(ctx: Context): List<String> = p(ctx).getString("plan_followed", null)?.split('\n')?.filter { it.isNotEmpty() }.orEmpty()
+    fun setPlanFollowed(ctx: Context, keys: List<String>) = p(ctx).edit().putString("plan_followed", keys.joinToString("\n")).commit().let { }
     fun planHush(ctx: Context): String? = p(ctx).getString("plan_hush", null)
     fun setPlanHush(ctx: Context, key: String?) = p(ctx).edit().putString("plan_hush", key).commit().let { }
     fun planTitlesOnLock(ctx: Context): Boolean = p(ctx).getBoolean("plan_titles_lock", false)

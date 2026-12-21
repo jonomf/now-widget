@@ -946,6 +946,20 @@ def test_plans_and_steps():
     check(db.execute(SQL['STEP_VERSION'], (g,)).fetchone()[2] == 1, 'and stays one')
 
 
+def test_followed_step_goes_back_out():
+    """A step another device asked the phone to follow: taken in clean, then written back with its entry, so it goes out once, past that device's version."""
+    db = fresh_v2()
+    g = 'backplan:s:y/b'
+    db.execute(SQL['STEP_TAKE'], (g, 'y', 'b', 'doing', 100, None, None, None, 500, 'bp-abc123'))
+    check(db.execute(SQL['STEPS_DIRTY']).fetchall() == [], 'taken in: nothing to send yet')
+    db.execute(SQL['STEP_ADD'], (g, 'y', 'b'))
+    db.execute(SQL['STEP_SET'], ('doing', 100, None, 21, None, g))
+    rows = db.execute(SQL['STEPS_DIRTY']).fetchall()
+    check([(r[2], r[3], r[5], r[7], r[8]) for r in rows] == [('doing', 100, 21, 1, 500)], 'with its entry, to go out after version 500')
+    db.execute(SQL['STEP_SENT'], (501, 'ph-abc123', 1, g))
+    check(db.execute(SQL['STEP_VERSION'], (g,)).fetchone() == (501, 'ph-abc123', 0), 'sent once, as the newer version')
+
+
 def main():
     test_delete_detaches()
     test_moments_follow_the_covering_entry()
@@ -976,10 +990,11 @@ def main():
     test_hub_moods_and_words()
     test_hub_restore_rows()
     test_plans_and_steps()
+    test_followed_step_goes_back_out()
     print(f'{len(failures)} failures' if failures else
           f'PASS: {len(SQL)} statements from StoreSql.kt; deleting an entry never deletes a moment (reattached by time on every path); a note keeps an entry from a nevermind undo; sticky context; check-in flow defaults and uses; free-written titles; mention index; link merge; extra activities; activity categories; '
           'import dedupe (re-import, same-minute notes, native feelings); rollback on failure; '
-          'export dirty days, change counters and hashes; change reach; calendar and Toggl records by day; areas; vault cache; alias binding and rename; v2 links stay chips; tracker readings (range, running entry, idle, edits, hub keeps readings); hub moods and feeling words (level order, edits, fill-in); hub restore rows and next ids; Backplan plans and steps')
+          'export dirty days, change counters and hashes; change reach; calendar and Toggl records by day; areas; vault cache; alias binding and rename; v2 links stay chips; tracker readings (range, running entry, idle, edits, hub keeps readings); hub moods and feeling words (level order, edits, fill-in); hub restore rows and next ids; Backplan plans and steps (a followed step goes back out)')
     sys.exit(1 if failures else 0)
 
 

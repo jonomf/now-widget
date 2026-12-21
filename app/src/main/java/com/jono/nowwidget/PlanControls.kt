@@ -74,6 +74,8 @@ class PlanJob : JobService() {
             try {
                 val now = System.currentTimeMillis()
                 PlanControls.schedule(app, Store.livePlans(app, now), now)
+                // A step coming within the hour: the hub is pulled more often from now on.
+                HubSync.scheduleFast(app)
             } catch (e: Throwable) {
                 // Set again by the next redraw.
             }
