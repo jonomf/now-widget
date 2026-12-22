@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Flick (com.jono.flick)'s signing certificate, SHA-256: only an app signed with it may send Now what was picked. -->
+    <string-array name="flick_certs" translatable="false">
+        <item>3F89159BCC57A8125131B6D49511BE9D54010D77B560B7450EEEC2681D140579</item>
+    </string-array>
+</resources>

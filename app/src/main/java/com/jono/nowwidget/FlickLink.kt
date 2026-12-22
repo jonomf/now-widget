@@ -1,10 +1,13 @@
 package com.jono.nowwidget
 
+import android.app.Activity
+import android.app.BroadcastOptions
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Build
+import android.os.Bundle
 import com.jono.nowwidget.core.FlickRing
 import com.jono.nowwidget.core.IDLE
 
@@ -19,6 +22,7 @@ object FlickLink {
     const val ACTION_RING = "com.jono.flick.action.RING"
     const val ACTION_RING_REQUEST = "com.jono.nowwidget.action.RING_REQUEST"
     const val ACTION_DOING = "com.jono.nowwidget.action.DOING"
+    const val ACTION_NOTE = "com.jono.nowwidget.action.NOTE"
     private const val CERT = "3F89159BCC57A8125131B6D49511BE9D54010D77B560B7450EEEC2681D140579"
     private val certBytes: ByteArray by lazy { CERT.chunked(2).map { it.toInt(16).toByte() }.toByteArray() }
 
@@ -50,7 +54,14 @@ object FlickLink {
                 if (!force && FlickRing.same(lastSent, r)) return
                 lastSent = r
             }
-            ctx.sendBroadcast(Intent(ACTION_RING).setPackage(PKG).putExtra("ring", FlickRing.json(r)))
+            val i = Intent(ACTION_RING).setPackage(PKG).putExtra("ring", FlickRing.json(r))
+            // Flick's receiver needs com.jono.flick.permission.RING (Now's certificate is its known signer);
+            // on Android 14+ Now also says who it is, so Flick can check.
+            if (Build.VERSION.SDK_INT >= 34) {
+                ctx.sendBroadcast(i, null, BroadcastOptions.makeBasic().setShareIdentityEnabled(true).toBundle())
+            } else {
+                ctx.sendBroadcast(i)
+            }
         } catch (e: Exception) {
             // The next change sends it again.
         }
@@ -71,11 +82,6 @@ object FlickLink {
             }
             // Nothing on: the same as turning off what's on (nothing to do when nothing is).
             FlickRing.Pick.Nothing -> if (Store.current(ctx) != null) Store.tap(ctx, IDLE)
-            FlickRing.Pick.Note -> try {
-                ctx.startActivity(Intent(ctx, QuickNoteActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
-            } catch (e: Exception) {
-                // Android may not let a background app open a screen; the widget's 📝 still does.
-            }
             is FlickRing.Pick.Feel -> FlickRing.mood(p.level, Store.allMoods(ctx))?.let { m ->
                 Store.addMoment(ctx, FlickRing.feltAt(at, now), "", "", m.id, emptyList(), Store.current(ctx)?.id)
             }
@@ -86,36 +92,63 @@ object FlickLink {
     }
 }
 
-/**
- * Flick's broadcasts: RING_REQUEST (a fresh ring, sent only to Flick, whoever asks) and DOING (what was
- * picked: taken only from Flick, which Android names as the sender when Flick shares its identity,
- * Android 14+).
- */
+/** Flick's RING_REQUEST: a fresh ring, sent only to Flick (signed with its own key), whoever asks. */
 class FlickReceiver : BroadcastReceiver() {
     override fun onReceive(ctx: Context, intent: Intent) {
+        if (intent.action != FlickLink.ACTION_RING_REQUEST) return
         val sender = if (Build.VERSION.SDK_INT >= 34) sentFromPackage else null
-        when (intent.action) {
-            FlickLink.ACTION_RING_REQUEST -> {
-                if (sender != null && !FlickLink.isFlick(ctx, sender)) return
-                val app = ctx.applicationContext
-                val pending = goAsync()
-                Thread {
-                    try {
-                        FlickLink.push(app, WidgetRenderer.snapshot(app), force = true)
-                    } finally {
-                        pending.finish()
-                    }
-                }.start()
+        if (sender != null && !FlickLink.isFlick(ctx, sender)) return
+        val app = ctx.applicationContext
+        val pending = goAsync()
+        Thread {
+            try {
+                FlickLink.push(app, WidgetRenderer.snapshot(app), force = true)
+            } finally {
+                pending.finish()
             }
-            FlickLink.ACTION_DOING -> {
-                if (!FlickLink.isFlick(ctx, sender)) return
-                val x = intent.extras ?: return
-                @Suppress("DEPRECATION") fun num(k: String) = x.get(k) as? Number
-                val pick = FlickRing.pick(
-                    x.getString("pick"), num("act")?.toLong(), x.getString("ref"), x.getString("tap"), num("feel")?.toInt(),
-                ) ?: return
-                FlickLink.apply(ctx, pick, num("at")?.toLong())
+        }.start()
+    }
+}
+
+/**
+ * Flick's DOING: what was picked. Android delivers it only from an app holding
+ * com.jono.nowwidget.permission.DOING (granted only to Flick's certificate); where Android also
+ * names the sender (Android 14+, when it shares its identity), that must be Flick. And Flick must be
+ * installed with its own key.
+ */
+class FlickDoingReceiver : BroadcastReceiver() {
+    override fun onReceive(ctx: Context, intent: Intent) {
+        if (intent.action != FlickLink.ACTION_DOING) return
+        val sender = if (Build.VERSION.SDK_INT >= 34) sentFromPackage else null
+        if (sender != null && sender != FlickLink.PKG) return
+        if (!FlickLink.installed(ctx)) return
+        val x = intent.extras ?: return
+        @Suppress("DEPRECATION") fun num(k: String) = x.get(k) as? Number
+        val pick = FlickRing.pick(
+            x.getString("pick"), num("act")?.toLong(), x.getString("ref"), x.getString("tap"), num("feel")?.toInt(),
+        ) ?: return
+        FlickLink.apply(ctx, pick, num("at")?.toLong())
+    }
+}
+
+/**
+ * Flick's Note direction (docs/FLICK.md): Flick, while in front, opens this with action
+ * [FlickLink.ACTION_NOTE]; it opens Now's note entry and closes. Only Flick, signed with its own key:
+ * the calling package (or, on Android 14+, the launching one), else the referrer Android reports.
+ */
+class FlickNoteActivity : Activity() {
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        val caller = callingPackage
+            ?: (if (Build.VERSION.SDK_INT >= 34) launchedFromPackage else null)
+            ?: referrer?.takeIf { it.scheme == "android-app" }?.host
+        if (intent?.action == FlickLink.ACTION_NOTE && FlickLink.isFlick(this, caller)) {
+            try {
+                startActivity(Intent(this, QuickNoteActivity::class.java))
+            } catch (e: Exception) {
+                // Nothing opened; the widget's note button still does.
             }
         }
+        finish()
     }
 }

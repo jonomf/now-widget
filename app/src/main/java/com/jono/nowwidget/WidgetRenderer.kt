@@ -211,6 +211,8 @@ object WidgetRenderer {
         val ids = mgr.getAppWidgetIds(ComponentName(ctx, NowWidget::class.java))
         if (ids.isNotEmpty()) mgr.updateAppWidget(ids, build(ctx, s))
         Notifier.update(ctx, s)
+        // Flick's ring, when what it shows changed.
+        FlickLink.push(ctx, s)
         listeners.forEach { it() }
         WriteNotice.logChanged(ctx)
     }

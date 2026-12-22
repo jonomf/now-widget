@@ -16,6 +16,16 @@
     <!-- Network state: Android requires it for background jobs that wait for a network (the hub sync, the Toggl export).
          A normal permission, granted at install without asking. -->
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+    <!-- Flick's receiver takes the ring only from apps holding this (signature|knownSigner: Now's certificate). -->
+    <uses-permission android:name="com.jono.flick.permission.RING" />
+
+    <!-- Flick sends what was picked (DOING) with this: granted only to apps signed with Flick's certificate
+         (res/values/flick.xml). -->
+    <permission
+        android:name="com.jono.nowwidget.permission.DOING"
+        android:knownCerts="@array/flick_certs"
+        android:label="Tell Now what you're doing"
+        android:protectionLevel="signature|knownSigner" />
 
     <!-- The Widget Updater, which checks for new builds and installs them. -->
     <queries>
@@ -24,6 +34,8 @@
         <package android:name="md.obsidian" />
         <!-- Momma Log: Mom's shower or walk, ticked there after a planned step with her (its certificate is checked first). -->
         <package android:name="com.jono.mommawidget" />
+        <!-- Flick: gets the "what are you doing?" ring (docs/FLICK.md); its certificate is checked first. -->
+        <package android:name="com.jono.flick" />
     </queries>
 
     <application
@@ -110,6 +122,39 @@
             android:exported="false"
             android:taskAffinity=""
             android:theme="@style/Panel" />
+
+        <!-- Flick's ring request (docs/FLICK.md): whoever asks, the ring goes only to Flick signed with its own key. -->
+        <receiver
+            android:name=".FlickReceiver"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="com.jono.nowwidget.action.RING_REQUEST" />
+            </intent-filter>
+        </receiver>
+        <!-- Flick's answer: only from apps holding com.jono.nowwidget.permission.DOING (Flick's certificate), and
+             where Android names the sender, only from Flick. -->
+        <receiver
+            android:name=".FlickDoingReceiver"
+            android:exported="true"
+            android:permission="com.jono.nowwidget.permission.DOING">
+            <intent-filter>
+                <action android:name="com.jono.nowwidget.action.DOING" />
+            </intent-filter>
+        </receiver>
+
+        <!-- Flick's Note direction: opens the note entry, only for Flick signed with its own key (FlickNoteActivity). -->
+        <activity
+            android:name=".FlickNoteActivity"
+            android:excludeFromRecents="true"
+            android:exported="true"
+            android:noHistory="true"
+            android:taskAffinity=""
+            android:theme="@android:style/Theme.NoDisplay">
+            <intent-filter>
+                <action android:name="com.jono.nowwidget.action.NOTE" />
+                <category android:name="android.intent.category.DEFAULT" />
+            </intent-filter>
+        </activity>
 
         <!-- Lets the Widget Updater find this app and tell it when a new build is out. -->
         <receiver

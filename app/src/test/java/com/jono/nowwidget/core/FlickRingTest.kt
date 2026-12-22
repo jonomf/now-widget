@@ -96,7 +96,7 @@ class FlickRingTest {
         assertNull(FlickRing.pick("ACT", null, null, null, null))
         assertNull(FlickRing.pick("ACT", IDLE, null, null, null))
         assertEquals(FlickRing.Pick.Nothing, FlickRing.pick("NOTHING", null, null, null, null))
-        assertEquals(FlickRing.Pick.Note, FlickRing.pick("NOTE", null, null, null, null))
+        assertNull("NOTE is an activity, not a broadcast", FlickRing.pick("NOTE", null, null, null, null))
         assertEquals(FlickRing.Pick.Feel(5), FlickRing.pick("FEEL", null, null, null, 5))
         assertNull(FlickRing.pick("FEEL", null, null, null, 6))
         assertNull(FlickRing.pick("APP", null, null, null, null))

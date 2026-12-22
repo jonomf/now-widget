@@ -96,16 +96,14 @@ object FlickRing {
         data class Up(val ref: String, val tap: String) : Pick()
         data class Activity(val id: Long) : Pick()
         object Nothing : Pick()
-        object Note : Pick()
         data class Feel(val level: Int) : Pick()
     }
 
-    /** Flick's DOING extras; null when they don't make sense. */
+    /** Flick's DOING extras; null when they don't make sense. NOTE isn't one: Flick opens Now's note screen itself. */
     fun pick(pick: String?, act: Long?, ref: String?, tap: String?, feel: Int?): Pick? = when (pick) {
         "UP" -> if (ref.isNullOrEmpty() || tap.isNullOrEmpty()) null else Pick.Up(ref, tap)
         "ACT" -> act?.takeIf { it != IDLE && it > 0 }?.let { Pick.Activity(it) }
         "NOTHING" -> Pick.Nothing
-        "NOTE" -> Pick.Note
         "FEEL" -> feel?.takeIf { it in 1..5 }?.let { Pick.Feel(it) }
         else -> null
     }
