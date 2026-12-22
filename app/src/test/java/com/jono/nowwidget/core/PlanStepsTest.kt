@@ -206,7 +206,7 @@ class PlanStepsTest {
         assertEquals("p1/a", offer(10)!!.ref)
         // All done: nothing.
         assertNull(offer(-200, map(st("a", StepStatus.DONE), st("b", StepStatus.DONE), st("c", StepStatus.DONE))))
-        assertEquals("Planned step", PlanSteps.generic(o, "Planned step").line)
+        assertEquals("Planned step", PlanSteps.generic(o, "Planned step")!!.line)
     }
 
     @Test
