@@ -1,0 +1,127 @@
+package com.jono.nowwidget.core
+
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class FlickRingTest {
+    private fun act(id: Long, name: String, group: String, pos: Int, show: Boolean = true, archived: Boolean = false) =
+        Act(id, name, "e$id", 0, pos, show, group, archived)
+
+    private val acts = listOf(
+        act(3, "Eat", "Body", 2), act(1, "Work", "Work", 0), act(2, "Sleep", "Body", 1),
+        act(4, "Read", "", 3), act(5, "Old", "Body", 4, archived = true), act(6, "Exercise", "Body", 5, show = false),
+    )
+
+    private fun b(tap: PlanSteps.Tap, ref: String, main: Boolean = false) = PlanSteps.Button(tap, ref, tap.name, tap.name, main)
+    private fun offer(phase: PlanSteps.Phase, vararg bs: PlanSteps.Button, ref: String = "p/a", time: String = "until 5:20") =
+        PlanSteps.Offer(ref, "Pack bags", time, phase, bs.toList())
+
+    @Test
+    fun groupsInNowsOrderOnlyShownAtMostFive() {
+        val g = FlickRing.groups(acts)
+        assertEquals(listOf("Work", "Body", "Ungrouped"), g.map { it.first })
+        assertEquals(listOf("Sleep", "Eat"), g[1].second.map { it.name })
+        val many = (1..8L).map { act(it, "A$it", "G$it", it.toInt()) }
+        val m = FlickRing.groups(many)
+        assertEquals(5, m.size)
+        assertEquals(listOf("G1", "G2", "G3", "G4", "More"), m.map { it.first })
+        assertEquals(listOf("A5", "A6", "A7", "A8"), m[4].second.map { it.name })
+        assertEquals(emptyList<Pair<String, List<Act>>>(), FlickRing.groups(emptyList()))
+    }
+
+    @Test
+    fun upTapsAreNowsMainButton() {
+        assertEquals("DO", FlickRing.tapOf(offer(PlanSteps.Phase.CURRENT, b(PlanSteps.Tap.DO, "p/a", true), b(PlanSteps.Tap.ELSE, "p/a"))))
+        assertEquals("DO", FlickRing.tapOf(offer(PlanSteps.Phase.LATE, b(PlanSteps.Tap.DO, "p/a", true))))
+        assertEquals("DO", FlickRing.tapOf(offer(PlanSteps.Phase.NEXT, b(PlanSteps.Tap.DO, "p/a", true))))
+        assertEquals("RESUME", FlickRing.tapOf(offer(PlanSteps.Phase.PAUSED, b(PlanSteps.Tap.DO, "p/a", true))))
+        assertEquals("DONE", FlickRing.tapOf(offer(PlanSteps.Phase.DOING, b(PlanSteps.Tap.DONE, "p/a", true))))
+        assertEquals("NEXT", FlickRing.tapOf(offer(PlanSteps.Phase.FINISHED, b(PlanSteps.Tap.DO, "p/b", true), b(PlanSteps.Tap.UNDO, "p/a"))))
+        assertNull(FlickRing.tapOf(offer(PlanSteps.Phase.FINISHED, b(PlanSteps.Tap.UNDO, "p/a"))))
+        // Mom's tick is never Up.
+        assertNull(FlickRing.up(offer(PlanSteps.Phase.FINISHED, b(PlanSteps.Tap.TICK, "p/a", true)), true, "Planned step"))
+    }
+
+    @Test
+    fun theRingAsTheContractSaysAndTitlesOnlyWhenAllowed() {
+        val o = offer(PlanSteps.Phase.DOING, b(PlanSteps.Tap.DONE, "p/a", true), b(PlanSteps.Tap.TICK, "p/x"), b(PlanSteps.Tap.UNDO, "p/a"))
+        val on = FlickRing.On(acts[0], "Pack bags", 100L, forStep = true)
+        val r = FlickRing.build(500L, on, o, true, acts, "Planned step")
+        assertEquals(1L, r["v"])
+        assertEquals(500L, r["at"])
+        assertEquals(mapOf("act" to 3L, "name" to "Eat", "emoji" to "e3", "title" to "Pack bags", "since" to 100L), r["on"])
+        assertEquals(mapOf("ref" to "p/a", "title" to "Pack bags", "line" to "until 5:20", "phase" to "DOING", "tap" to "DONE"), r["up"])
+        assertEquals(true, r["lock"])
+        assertEquals(listOf("NOTHING", "NOTE"), r["spare"])
+        @Suppress("UNCHECKED_CAST") val g = r["groups"] as List<Map<String, Any?>>
+        assertEquals(mapOf("name" to "Work", "acts" to listOf(mapOf("id" to 1L, "name" to "Work", "emoji" to "e1"))), g[0])
+
+        val hid = FlickRing.build(500L, on, o, false, acts, "Planned step")
+        @Suppress("UNCHECKED_CAST") val hOn = hid["on"] as Map<String, Any?>
+        assertNull(hOn["title"])
+        @Suppress("UNCHECKED_CAST") val hUp = hid["up"] as Map<String, Any?>
+        assertEquals("Planned step", hUp["title"])
+        assertEquals("", hUp["line"])
+        assertEquals("DONE", hUp["tap"])
+        // His own words on an entry that's no step show as they do on the lock screen.
+        @Suppress("UNCHECKED_CAST") val free = FlickRing.build(1L, on.copy(forStep = false, title = "fixing the bike"), null, false, acts, "x")["on"] as Map<String, Any?>
+        assertEquals("fixing the bike", free["title"])
+        val idle = FlickRing.build(1L, null, null, false, acts, "x")
+        assertNull(idle["on"])
+        assertNull(idle["up"])
+        assertTrue(idle.containsKey("on") && idle.containsKey("up"))
+
+        val json = FlickRing.json(r)
+        @Suppress("UNCHECKED_CAST") val back = Json.parse(json) as Map<String, Any?>
+        assertEquals(r["up"], back["up"])
+        assertEquals(r["groups"], back["groups"])
+    }
+
+    @Test
+    fun sameIgnoresWhenItWasBuilt() {
+        val a = FlickRing.build(1L, null, null, true, acts, "x")
+        assertTrue(FlickRing.same(a, FlickRing.build(2L, null, null, true, acts, "x")))
+        assertFalse(FlickRing.same(a, FlickRing.build(2L, null, null, false, acts, "x")))
+        assertFalse(FlickRing.same(null, a))
+    }
+
+    @Test
+    fun answersAreReadAndUpOnlyActsOnTheOfferFlickShowed() {
+        assertEquals(FlickRing.Pick.Up("p/a", "DO"), FlickRing.pick("UP", null, "p/a", "DO", null))
+        assertNull(FlickRing.pick("UP", null, null, "DO", null))
+        assertEquals(FlickRing.Pick.Activity(3), FlickRing.pick("ACT", 3L, null, null, null))
+        assertNull(FlickRing.pick("ACT", null, null, null, null))
+        assertNull(FlickRing.pick("ACT", IDLE, null, null, null))
+        assertEquals(FlickRing.Pick.Nothing, FlickRing.pick("NOTHING", null, null, null, null))
+        assertEquals(FlickRing.Pick.Note, FlickRing.pick("NOTE", null, null, null, null))
+        assertEquals(FlickRing.Pick.Feel(5), FlickRing.pick("FEEL", null, null, null, 5))
+        assertNull(FlickRing.pick("FEEL", null, null, null, 6))
+        assertNull(FlickRing.pick("APP", null, null, null, null))
+        assertNull(FlickRing.pick(null, null, null, null, null))
+
+        val o = offer(PlanSteps.Phase.FINISHED, b(PlanSteps.Tap.DO, "p/b", true), b(PlanSteps.Tap.UNDO, "p/a"))
+        assertEquals(b(PlanSteps.Tap.DO, "p/b", true), FlickRing.upButton(o, "p/a", "NEXT"))
+        assertNull("the offer changed meanwhile", FlickRing.upButton(o, "p/a", "DO"))
+        assertNull(FlickRing.upButton(o, "p/z", "NEXT"))
+        assertNull(FlickRing.upButton(null, "p/a", "NEXT"))
+
+        assertEquals(3L, FlickRing.pickable(3, acts)?.id)
+        assertNull(FlickRing.pickable(5, acts))
+        assertNull(FlickRing.pickable(6, acts))
+        assertNull(FlickRing.pickable(99, acts))
+    }
+
+    @Test
+    fun feelingsByLevelAndTime() {
+        val moods = listOf(Mood(1, "rad", 5, "", 1, false), Mood(2, "great", 5, "", 0, false), Mood(3, "meh", 3, "", 2, true))
+        assertEquals(2L, FlickRing.mood(5, moods)?.id)
+        assertNull(FlickRing.mood(3, moods))
+        assertEquals(990L, FlickRing.feltAt(990L, 1000L))
+        assertEquals(1000L, FlickRing.feltAt(2000L, 1000L))
+        assertEquals(1_000_000L, FlickRing.feltAt(1L, 1_000_000L))
+        assertEquals(1000L, FlickRing.feltAt(null, 1000L))
+    }
+}
