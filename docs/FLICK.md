@@ -11,6 +11,13 @@ from the expected package whose signing certificate SHA-256 matches the value pi
 from the other repo's committed keystore). Anything else is ignored. Everything is explicit (package set),
 never implicit broadcasts.
 
+Pins in practice: Flick's receiver requires the permission `com.jono.flick.permission.RING`
+(`signature|knownSigner`, Now's certificate listed), so Now declares
+`<uses-permission android:name="com.jono.flick.permission.RING"/>`. On Android 14+ Now sends RING with
+`BroadcastOptions.setShareIdentityEnabled(true)`. Certificates: Now
+`4C87AE7C4427F5906EAC2B5C025C9F704CBA56BB0FBBE02E98817912DC2590B8`, Flick
+`3F89159BCC57A8125131B6D49511BE9D54010D77B560B7450EEEC2681D140579`.
+
 ## Now → Flick: the ring, ready-made
 
 Now builds a small JSON "ring" and pushes it whenever it changes (activity started or ended, step offered,
@@ -44,4 +51,9 @@ Explicit broadcast `com.jono.nowwidget.action.DOING` to package com.jono.nowwidg
 - `at` (Long ms): when the flick ended
 
 Now applies it exactly as its own widget buttons would (same rules for steps, Mom link, undo), and pushes
-a new ring. NOTE opens Now's note entry screen. Nothing is sent for "just an app".
+a new ring. Nothing is sent for "just an app".
+
+NOTE isn't a broadcast (Android blocks a receiver from opening a screen): Flick, while in front, starts
+Now's exported activity with explicit action `com.jono.nowwidget.action.NOTE` (extra `at`), which opens
+Now's note entry and accepts only when the caller (referrer / calling package) is com.jono.flick with
+Flick's certificate.
