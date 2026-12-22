@@ -14,7 +14,7 @@ never implicit broadcasts.
 Pins in practice: Flick's receiver requires the permission `com.jono.flick.permission.RING`
 (`signature|knownSigner`, Now's certificate listed), so Now declares
 `<uses-permission android:name="com.jono.flick.permission.RING"/>`. On Android 14+ Now sends RING with
-`BroadcastOptions.setShareIdentityEnabled(true)`. Certificates: Now
+`BroadcastOptions.setShareIdentityEnabled(true)`. DOING requires `com.jono.nowwidget.permission.DOING` (`signature|knownSigner`, Flick's certificate listed), which Flick declares. Certificates: Now
 `4C87AE7C4427F5906EAC2B5C025C9F704CBA56BB0FBBE02E98817912DC2590B8`, Flick
 `3F89159BCC57A8125131B6D49511BE9D54010D77B560B7450EEEC2681D140579`.
 
