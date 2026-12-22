@@ -21,6 +21,7 @@
  *  - Choose "compact" at the top and click Run. It keeps the newest version of every record
  *    (deletions too), in a new "log" sheet; the old one stays as "log before compaction <date>"
  *    (the one before that is deleted). Every device then reads the log from the start once.
+ *  - "tidy" trims empty rows and columns from the log and its backup (no data changes); compact does it too.
  *  - Optional: run "turnOnWeeklyCompaction" once (Sunday around 4am; it skips a week when there's
  *    little to gain). "turnOffWeeklyCompaction" stops it.
  *
@@ -67,7 +68,13 @@ function doPost(e) {
       const rows = push
         .filter(r => r && r.id && r.k)
         .map(r => [now, String(r.dev || req.dev || ''), String(r.id), String(r.k), Number(r.v || 0), r.del ? 1 : 0, fit(r)]);
-      if (rows.length) sh.getRange(sh.getLastRow() + 1, 1, rows.length, HEADER.length).setValues(rows);
+      if (rows.length) {
+        // The grid doesn't grow by itself: writing past its last row fails, so add exactly the rows needed.
+        const at = sh.getLastRow() + 1;
+        const short = at + rows.length - 1 - sh.getMaxRows();
+        if (short > 0) sh.insertRowsAfter(sh.getMaxRows(), short);
+        sh.getRange(at, 1, rows.length, HEADER.length).setValues(rows);
+      }
     }
 
     const last = sh.getLastRow() - 1; // data rows; row (seq + 1) holds seq
@@ -128,7 +135,34 @@ function makeLogSheet(ss, index) {
   const sh = index == null ? ss.insertSheet(SHEET) : ss.insertSheet(SHEET, index);
   sh.getRange(1, 1, 1, HEADER.length).setValues([HEADER]);
   sh.setFrozenRows(1);
+  trimColumns(sh);
   return sh;
+}
+
+/** New sheets come with 26 columns; the log uses 7. Empty columns make the sheet slower to open. */
+function trimColumns(sh) {
+  const extra = sh.getMaxColumns() - HEADER.length;
+  if (extra > 0) sh.deleteColumns(HEADER.length + 1, extra);
+}
+
+/** Drops the empty rows below the last one in use (keeps one, so the sheet never runs out of unfrozen rows). */
+function trimRows(sh) {
+  const keep = Math.max(sh.getLastRow(), 1) + 1;
+  if (sh.getMaxRows() > keep) sh.deleteRows(keep + 1, sh.getMaxRows() - keep);
+}
+
+/** Run from the editor: trims empty rows and columns from the log and its backup (no data changes). */
+function tidy() {
+  const lock = LockService.getScriptLock();
+  lock.waitLock(120000);
+  try {
+    SpreadsheetApp.getActiveSpreadsheet().getSheets()
+      .filter(s => s.getName() === SHEET || s.getName().indexOf(BACKUP) === 0)
+      .forEach(s => { trimColumns(s); trimRows(s); });
+    Logger.log('Tidied.');
+  } finally {
+    lock.releaseLock();
+  }
 }
 
 function currentEpoch(props) {
@@ -226,6 +260,8 @@ function compactLog(onlyIfWorthIt) {
     }
     SpreadsheetApp.flush();
     if (tmp.getLastRow() - 1 !== plan.rows.length) throw new Error('The new sheet came out short; the log is unchanged.');
+    trimColumns(tmp);
+    trimRows(tmp);
     props.setProperty('COMPACT_READY', String(plan.rows.length));
     props.setProperty('EPOCH', String(currentEpoch(props) + 1));
 
@@ -234,6 +270,8 @@ function compactLog(onlyIfWorthIt) {
     sh.setName(BACKUP + stamp);
     tmp.setName(SHEET);
     props.deleteProperty('COMPACT_READY');
+    trimColumns(sh);
+    trimRows(sh);
     SpreadsheetApp.flush();
     const msg = 'Compacted: ' + total + ' rows → ' + plan.rows.length + ' (one per record' +
       (plan.bad ? '; ' + plan.bad + ' unreadable rows left out' : '') + '). Epoch ' + currentEpoch(props) +

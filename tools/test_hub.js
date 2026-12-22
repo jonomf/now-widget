@@ -30,6 +30,17 @@ function makeWorld() {
       getLastRow: () => s.rows.length,
       getMaxRows: () => s.maxRows,
       insertRowsAfter: (after, n) => { s.maxRows += n; },
+      maxCols: 26,
+      getMaxColumns: () => s.maxCols,
+      deleteColumns: (at, n) => {
+        assert.ok(at > 7 && at + n - 1 <= s.maxCols, 'deletes only spare columns');
+        s.maxCols -= n;
+      },
+      deleteRows: (at, n) => {
+        assert.ok(at > s.rows.length && at + n - 1 <= s.maxRows, 'deletes only empty rows');
+        assert.ok(s.maxRows - n > s.frozen, 'keeps an unfrozen row');
+        s.maxRows -= n;
+      },
       setFrozenRows: n => { s.frozen = n; },
       getRange: (r, c, nr, nc) => {
         if (r + nr - 1 > s.maxRows && !w.autoExpand) throw new Error('range outside the sheet');
@@ -50,7 +61,6 @@ function makeWorld() {
               const row = s.rows[r - 1 + i] || (s.rows[r - 1 + i] = []);
               for (let j = 0; j < nc; j++) row[c - 1 + j] = vals[i][j];
             }
-            s.maxRows = Math.max(s.maxRows, s.rows.length);
           },
         };
       },
@@ -241,6 +251,33 @@ test('compact: one row per record, epoch up, backup kept, devices re-read and co
   w.ctx.compact();
   assert.strictEqual(w.props.get('EPOCH'), '2');
   assert.strictEqual(w.sheets.filter(s => s.name.startsWith('log before compaction ')).length, 1);
+});
+
+test('the log grows past its grid (1000 rows) and compaction/tidy trim spare rows and columns', () => {
+  const w = makeWorld();
+  const ph = new Device(w, 'ph-aaaaaa');
+  for (let i = 0; i < 1300; i++) {
+    ph.edit('ph:e:' + (i % 400), { start: i });
+    if (i % 400 === 399 || i === 1299) assert.ok(ph.sync().ok, 'a sync past row 1000 works');
+  }
+  assert.strictEqual(w.log().rows.length, 1301);
+  assert.strictEqual(w.log().maxRows, 1301, 'grew by exactly what was needed');
+  ph.edit('ph:e:1', { start: -1 }); assert.ok(ph.sync().ok);
+  assert.ok(/Compacted/.test(w.ctx.compact()));
+  assert.strictEqual(w.log().rows.length, 401);
+  assert.strictEqual(w.log().maxRows, 402, 'the new log keeps one spare row');
+  assert.strictEqual(w.log().maxCols, 7);
+  const backup = w.sheets.find(s => s.name.startsWith('log before compaction '));
+  assert.strictEqual(backup.maxCols, 7);
+  assert.ok(backup.maxRows <= backup.rows.length + 1, 'no spare grid on the backup');
+  ph.edit('ph:e:2', { start: -2 }); assert.ok(ph.sync().ok, 'syncs after a trim');
+  assert.strictEqual(w.log().rows.length, 402);
+  const fresh = makeWorld();
+  assert.strictEqual(fresh.log().maxCols, 7, 'setup makes a 7-column log');
+  fresh.log().maxCols = 26;
+  fresh.ctx.tidy();
+  assert.strictEqual(fresh.log().maxCols, 7);
+  assert.strictEqual(fresh.log().maxRows, 2, 'header plus one spare row');
 });
 
 test('nothing to drop: no compaction, no epoch change; weekly skips a small gain', () => {
