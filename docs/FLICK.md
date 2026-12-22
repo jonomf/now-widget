@@ -1,0 +1,47 @@
+# Now and Flick: the "what are you doing?" ring
+
+Flick (com.jono.flick) is the front door: two flicks, first **what you're doing** (this file), then **which app**
+(Flick's own menu). Now (com.jono.nowwidget) owns the answer. Flick never stores activities or the log; it
+shows what Now hands it and sends back what was picked. Both apps work alone if the other isn't installed.
+
+## Who may talk
+
+The two apps are signed with different keys, so each pins the other: a call or broadcast is accepted only
+from the expected package whose signing certificate SHA-256 matches the value pinned in the code (taken
+from the other repo's committed keystore). Anything else is ignored. Everything is explicit (package set),
+never implicit broadcasts.
+
+## Now → Flick: the ring, ready-made
+
+Now builds a small JSON "ring" and pushes it whenever it changes (activity started or ended, step offered,
+plan record in, activities edited, the next step boundary), as an explicit broadcast
+`com.jono.flick.action.RING` with extra `ring` (String, JSON) to package com.jono.flick. Flick caches it and
+never waits for Now when it opens. Flick can also ask for a fresh copy: explicit broadcast
+`com.jono.nowwidget.action.RING_REQUEST` to package com.jono.nowwidget.
+
+    {
+      "v": 1, "at": <ms when built>,
+      "on": {"act": <id>, "name": "Chores", "emoji": "🧹", "title": "Pack bags" | null, "since": <ms>} | null,
+      "up": {                      // the planned step, or null: Flick's Up direction
+        "ref": "plan/step", "title": "Pack bags", "line": "until 5:20" | "due 3:10" | "at 6:05",
+        "phase": "CURRENT|LATE|PAUSED|DOING|FINISHED|NEXT",
+        "tap": "DO|DONE|RESUME|NEXT"      // what Up does (Now's main button for that phase)
+      } | null,
+      "lock": true|false,           // step titles allowed on the lock screen (Flick may be over it)
+      "groups": [                   // 5 at most, in Now's order: Flick lays them clockwise after Up
+        {"name": "Body", "acts": [{"id": 3, "name": "Eat", "emoji": "🍽"}, ...]}, ...
+      ],
+      "spare": ["NOTHING", "NOTE"]  // the two remaining directions
+    }
+
+## Flick → Now: the answer
+
+Explicit broadcast `com.jono.nowwidget.action.DOING` to package com.jono.nowwidget, extras:
+
+- `pick`: `UP` | `ACT` | `NOTHING` | `NOTE` | `FEEL`
+- `act` (Long) for ACT; `ref` and `tap` echoed from `up` for UP (Now ignores them if the offer changed meanwhile)
+- `feel` (Int 1–5) for FEEL, about what's on now
+- `at` (Long ms): when the flick ended
+
+Now applies it exactly as its own widget buttons would (same rules for steps, Mom link, undo), and pushes
+a new ring. NOTE opens Now's note entry screen. Nothing is sent for "just an app".
