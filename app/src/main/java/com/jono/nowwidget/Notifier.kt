@@ -81,7 +81,12 @@ object Notifier {
     private fun lockPlan(ctx: Context, s: Snapshot): PlanSteps.Offer? {
         // What's only coming up stays off the lock screen.
         val o = s.plan?.takeIf { it.phase != PlanSteps.Phase.NEXT } ?: return null
-        return if (Prefs.planTitlesOnLock(ctx)) o else PlanSteps.generic(o, PLANNED_STEP)
+        // Mom's shower or walk tick is for the widget and the recap only, never the lock screen.
+        if (Prefs.planTitlesOnLock(ctx)) {
+            val buttons = o.buttons.filter { it.tap != PlanSteps.Tap.TICK }
+            return if (buttons.isEmpty()) null else o.copy(buttons = buttons)
+        }
+        return PlanSteps.generic(o, PLANNED_STEP)
     }
 
     private fun collapsed(ctx: Context, s: Snapshot): RemoteViews {

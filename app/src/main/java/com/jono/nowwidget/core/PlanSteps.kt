@@ -122,7 +122,8 @@ object PlanSteps {
 
     /** [NEXT]: nothing is due, and this is what comes up (its time is the latest it can start, so it can be done early). */
     enum class Phase { CURRENT, LATE, PAUSED, DOING, FINISHED, NEXT }
-    enum class Tap { DO, ELSE, SKIP, DONE, UNDO }
+    /** [TICK]: log Mom's shower or walk in Momma Log ([MommaTick]); never part of an [Undo]. */
+    enum class Tap { DO, ELSE, SKIP, DONE, UNDO, TICK }
 
     /** A button: what it does, to which step, its words, and shorter ones for the small sizes. */
     data class Button(val tap: Tap, val ref: String, val label: String, val short: String, val main: Boolean = false)
@@ -234,9 +235,11 @@ object PlanSteps {
         return Offer(undo.ref, "Skipped " + s.title, "", Phase.FINISHED, listOf(Button(Tap.UNDO, undo.ref, "Undo", "Undo")))
     }
 
-    /** [o] with nothing of the plan's words in it ([name] instead), for the lock screen. */
-    fun generic(o: Offer, name: String): Offer =
-        o.copy(title = name, time = "", buttons = o.buttons.map { if (it.label.startsWith("Next: ")) it.copy(label = "Next step") else it })
+    /** [o] with nothing of the plan's words in it ([name] instead), for the lock screen. Mom's tick never shows there. */
+    fun generic(o: Offer, name: String): Offer? {
+        val buttons = o.buttons.filter { it.tap != Tap.TICK }.map { if (it.label.startsWith("Next: ")) it.copy(label = "Next step") else it }
+        return if (buttons.isEmpty()) null else o.copy(title = name, time = "", buttons = buttons)
+    }
 
     /** The next moment the offer can change by itself: a step coming within reach, starting or getting late, or a plan going stale. */
     fun nextBoundary(plans: List<Plan>, now: Long): Long? =
@@ -357,7 +360,7 @@ object PlanSteps {
         }
     }
 
-    private val MOM_NAMES = listOf("mom", "momma")
+    val MOM_NAMES = listOf("mom", "momma")
 
     /**
      * The person link for the `mom` lane when the step has it: the one called Mom or Momma (any case),

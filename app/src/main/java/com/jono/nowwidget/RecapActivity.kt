@@ -350,6 +350,7 @@ class RecapActivity : Activity() {
     private val leftSteps = HashSet<String>()
 
     private fun stepRows(d: Data) {
+        momTick()
         val open = d.steps.filter { (p, s) -> PlanSteps.ref(p.id, s.key) !in leftSteps }
         if (open.isEmpty()) return
         list.addView(label("Planned steps, not marked"))
@@ -371,6 +372,20 @@ class RecapActivity : Activity() {
             list.addView(row)
         }
         list.addView(label("The day"))
+    }
+
+    /** Mom's shower or walk just marked Done here (or anywhere): one tap logs it in Momma Log, for a few minutes. */
+    private fun momTick() {
+        val t = MommaLink.shown(this, System.currentTimeMillis()) ?: return
+        list.addView(TextView(this).apply {
+            text = "✓ " + t.title
+            textSize = 15f
+            setSingleLine(true)
+            setPadding(dp(4), dp(6), dp(4), dp(2))
+        })
+        val row = WrapLayout(this)
+        row.addView(chip(t.kind.label, true) { PlanControls.tap(this, PlanSteps.Tap.TICK, t.ref) })
+        list.addView(row)
     }
 
     private fun mark(p: Plan, s: PlanStep, ref: String, skip: Boolean) = save {

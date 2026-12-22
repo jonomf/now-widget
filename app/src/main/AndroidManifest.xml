@@ -22,6 +22,8 @@
         <package android:name="com.jono.widgetupdater" />
         <!-- Write opens your own note there. -->
         <package android:name="md.obsidian" />
+        <!-- Momma Log: Mom's shower or walk, ticked there after a planned step with her (its certificate is checked first). -->
+        <package android:name="com.jono.mommawidget" />
     </queries>
 
     <application
@@ -100,6 +102,14 @@
             android:taskAffinity=""
             android:theme="@style/Panel"
             android:windowSoftInputMode="stateAlwaysVisible|adjustResize" />
+
+        <!-- Opens Momma Log for Mom's shower or walk (for a result, so Momma Log knows it's Now) and closes with it. -->
+        <activity
+            android:name=".TickActivity"
+            android:excludeFromRecents="true"
+            android:exported="false"
+            android:taskAffinity=""
+            android:theme="@style/Panel" />
 
         <!-- Lets the Widget Updater find this app and tell it when a new build is out. -->
         <receiver

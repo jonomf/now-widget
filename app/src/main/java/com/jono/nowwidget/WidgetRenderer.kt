@@ -423,7 +423,7 @@ object WidgetRenderer {
             rv.setViewVisibility(R.id.cur_elapsed, View.GONE)
             rv.setViewVisibility(R.id.flow_hit, View.VISIBLE)
             rv.setTextViewText(R.id.flow_chip, main.label)
-            rv.setOnClickPendingIntent(R.id.flow_hit_area, NowWidget.planIntent(ctx, main.tap, main.ref))
+            rv.setOnClickPendingIntent(R.id.flow_hit_area, planPending(ctx, main))
             return
         }
         val t = CheckInFlow.tile(flow, s.flowOptions)
@@ -455,11 +455,15 @@ object WidgetRenderer {
 
     // --- A plan's step ---
 
+    /** A step button's tap: a broadcast, except Mom's tick, which opens Momma Log (an activity). */
+    private fun planPending(ctx: Context, b: PlanSteps.Button) =
+        if (b.tap == PlanSteps.Tap.TICK) MommaLink.pending(ctx, b.ref) else NowWidget.planIntent(ctx, b.tap, b.ref)
+
     private fun planButton(ctx: Context, layout: Int, b: PlanSteps.Button, text: String): RemoteViews {
         val v = RemoteViews(ctx.packageName, layout)
         v.setTextViewText(R.id.flow_btn, text)
         v.setInt(R.id.flow_btn, "setBackgroundResource", if (b.main) R.drawable.slot_on else R.drawable.slot_off)
-        v.setOnClickPendingIntent(R.id.flow_btn, NowWidget.planIntent(ctx, b.tap, b.ref))
+        v.setOnClickPendingIntent(R.id.flow_btn, planPending(ctx, b))
         return v
     }
 
@@ -511,7 +515,7 @@ object WidgetRenderer {
         v.setTextViewText(R.id.slot_label, if (b.tap == PlanSteps.Tap.DONE) b.short else o.title)
         v.setViewVisibility(R.id.slot_label, View.VISIBLE)
         v.setInt(R.id.slot_root, "setBackgroundResource", R.drawable.slot_on)
-        v.setOnClickPendingIntent(R.id.slot_root, NowWidget.planIntent(ctx, b.tap, b.ref))
+        v.setOnClickPendingIntent(R.id.slot_root, planPending(ctx, b))
         return v
     }
 

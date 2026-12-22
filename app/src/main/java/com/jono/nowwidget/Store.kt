@@ -36,6 +36,7 @@ import com.jono.nowwidget.core.LinkIndex
 import com.jono.nowwidget.core.LinkKind
 import com.jono.nowwidget.core.LinkMerge
 import com.jono.nowwidget.core.LogRules
+import com.jono.nowwidget.core.MommaTick
 import com.jono.nowwidget.core.Moment
 import com.jono.nowwidget.core.MomentKind
 import com.jono.nowwidget.core.Mentions
@@ -889,6 +890,8 @@ object Store {
             val wrote = PlanSteps.start(plans, states, ref, at)
                 .map { if (it.ref == ref) it.copy(entryId = id, entryGid = null, started = if (follow) at else it.started) else it }
             writeSteps(ctx, wrote)
+            // Starting a later step finishes the one before: Mom's shower or walk among them can be ticked.
+            offerTick(ctx, plans, wrote.map { PlanSteps.Change(states[it.ref], it) }, now)
             undo = if (follow) null else PlanSteps.Undo(PlanSteps.Tap.DO, ref, now, id, links, wrote.map { PlanSteps.Change(states[it.ref], it) })
             true
         }
@@ -908,6 +911,7 @@ object Store {
             val cur = latest(ctx)
             val idle = if (cur != null && cur.plan == ref && cur.activityId != IDLE) insert(ctx, IDLE, now) else null
             undo = PlanSteps.Undo(if (skip) PlanSteps.Tap.SKIP else PlanSteps.Tap.DONE, ref, now, idle, emptySet(), listOf(PlanSteps.Change(states[ref], wrote)))
+            offerTick(ctx, plans, listOf(PlanSteps.Change(states[ref], wrote)), now)
         }
         lastTapAct = -1L
         val u = undo ?: return false
@@ -915,11 +919,20 @@ object Store {
         return true
     }
 
+    /**
+     * Mom's shower or walk among [changes] finished just now ([MommaTick.from]): offered for a few
+     * minutes. Only this phone's prefs; nothing about her goes to the hub beyond the plan's own step.
+     */
+    fun offerTick(ctx: Context, plans: List<Plan>, changes: List<PlanSteps.Change>, now: Long) {
+        MommaTick.from(plans, changes, now)?.let { Prefs.setMommaTick(ctx, it) }
+    }
+
     /** Takes the last tap on a step back: every step it changed is as it was, and the entry it made is gone. */
     fun undoStep(ctx: Context, now: Long = System.currentTimeMillis()): Boolean {
         val u = Prefs.planUndo(ctx) ?: return false
         val did = tx(ctx) {
             if (!PlanSteps.undoLive(u, latest(ctx), now)) return@tx false
+            Prefs.setMommaTick(ctx, MommaTick.afterUndo(Prefs.mommaTick(ctx), PlanSteps.undone(u, stepStates(ctx))))
             putBackSteps(ctx, u)
             // Anything put on that entry meanwhile goes on the one that covers its time.
             u.entryId?.let { deleteEntry(ctx, it) }
@@ -936,12 +949,15 @@ object Store {
         val at = minOf(now, PlanSteps.find(listOf(plan), ref)?.second?.end ?: now)
         val wrote = (if (skip) PlanSteps.skip(listOf(plan), states, ref, at) else PlanSteps.done(listOf(plan), states, ref, at)) ?: return@tx null
         writeSteps(ctx, listOf(wrote))
-        PlanSteps.Change(states[ref], wrote)
+        val c = PlanSteps.Change(states[ref], wrote)
+        offerTick(ctx, listOf(plan), listOf(c), now)
+        c
     }
 
     /** Undoes [markStep], unless the step changed since. */
     fun unmarkStep(ctx: Context, c: PlanSteps.Change): Boolean = tx(ctx) {
         val back = PlanSteps.undone(PlanSteps.Undo(PlanSteps.Tap.DONE, c.after.ref, 0L, null, emptySet(), listOf(c)), stepStates(ctx))
+        Prefs.setMommaTick(ctx, MommaTick.afterUndo(Prefs.mommaTick(ctx), back))
         writeSteps(ctx, back)
         back.isNotEmpty()
     }
@@ -2991,6 +3007,10 @@ object Prefs {
     private fun p(ctx: Context) = ctx.getSharedPreferences("now", Context.MODE_PRIVATE)
 
     /** The last tap on a plan's step, while it can be undone; the step "Something else" hides; and whether titles show on the lock screen. */
+    /** Mom's shower or walk to tick in Momma Log ([MommaTick]): only while it's offered, never synced. */
+    fun mommaTick(ctx: Context): MommaTick.Tick? = MommaTick.Tick.decode(p(ctx).getString("momma_tick", null))
+    fun setMommaTick(ctx: Context, t: MommaTick.Tick?) = p(ctx).edit().putString("momma_tick", t?.encode()).commit().let { }
+
     fun planUndo(ctx: Context): PlanSteps.Undo? = PlanSteps.Undo.decode(p(ctx).getString("plan_undo", null))
     fun setPlanUndo(ctx: Context, u: PlanSteps.Undo?) = p(ctx).edit().putString("plan_undo", u?.encode()).commit().let { }
     /** The step records that acted on Now here ([PlanFollow.key]), so none acts twice. */

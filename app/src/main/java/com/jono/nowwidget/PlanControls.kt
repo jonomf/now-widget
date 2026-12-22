@@ -8,6 +8,7 @@ import android.content.ComponentName
 import android.content.Context
 import android.text.format.DateFormat
 import com.jono.nowwidget.core.Entry
+import com.jono.nowwidget.core.MommaTick
 import com.jono.nowwidget.core.Plan
 import com.jono.nowwidget.core.PlanSteps
 
@@ -19,13 +20,18 @@ object PlanControls {
     private const val DOUBLE_TAP_MS = 700L
     private var lastTapAt = 0L
 
-    /** What to show first now. [hush]: leave out the step "Something else" hid (the panel still shows it). */
-    fun offer(ctx: Context, plans: List<Plan>, latest: Entry?, now: Long, hush: Boolean): PlanSteps.Offer? {
-        if (plans.isEmpty()) return null
-        val h24 = DateFormat.is24HourFormat(ctx)
-        return PlanSteps.offer(plans, Store.stepStates(ctx), latest, Prefs.planUndo(ctx), if (hush) Prefs.planHush(ctx) else null, now) { ms, tz ->
-            PlanSteps.clock(ms, tz, h24)
+    /**
+     * What to show first now. [hush]: leave out the step "Something else" hid (the panel still shows it).
+     * [tick]: with Mom's shower or walk to log in Momma Log, while it's offered ([MommaTick]).
+     */
+    fun offer(ctx: Context, plans: List<Plan>, latest: Entry?, now: Long, hush: Boolean, tick: Boolean = true): PlanSteps.Offer? {
+        val o = if (plans.isEmpty()) null else {
+            val h24 = DateFormat.is24HourFormat(ctx)
+            PlanSteps.offer(plans, Store.stepStates(ctx), latest, Prefs.planUndo(ctx), if (hush) Prefs.planHush(ctx) else null, now) { ms, tz ->
+                PlanSteps.clock(ms, tz, h24)
+            }
         }
+        return if (tick) MommaTick.withTick(o, MommaLink.shown(ctx, now), now) else o
     }
 
     /** A tap on one of the buttons, drawn for step [ref]. The caller redraws. */
@@ -35,6 +41,12 @@ object PlanControls {
         if (now - lastTapAt in 0 until DOUBLE_TAP_MS) return
         lastTapAt = now
         when (tap) {
+            PlanSteps.Tap.TICK -> {
+                val i = MommaLink.intent(ctx, ref)
+                if (ctx !is android.app.Activity) i.addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
+                ctx.startActivity(i)
+                return
+            }
             PlanSteps.Tap.DO -> Store.startStep(ctx, ref, now)
             PlanSteps.Tap.DONE -> Store.finishStep(ctx, ref, skip = false, now = now)
             PlanSteps.Tap.SKIP -> Store.finishStep(ctx, ref, skip = true, now = now)
@@ -49,7 +61,9 @@ object PlanControls {
     fun schedule(ctx: Context, plans: List<Plan>, now: Long) {
         try {
             val undo = Prefs.planUndo(ctx)?.let { it.at + PlanSteps.UNDO_MS }?.takeIf { it > now }
-            PlanJob.schedule(ctx.applicationContext, listOfNotNull(PlanSteps.nextBoundary(plans, now), undo).minOrNull(), now)
+            // Mom's tick goes away by itself.
+            val tick = Prefs.mommaTick(ctx)?.let { it.shown + MommaTick.SHOW_MS }?.takeIf { it > now }
+            PlanJob.schedule(ctx.applicationContext, listOfNotNull(PlanSteps.nextBoundary(plans, now), undo, tick).minOrNull(), now)
         } catch (e: RuntimeException) {
             // The widget's own refresh still catches up.
         }

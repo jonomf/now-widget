@@ -641,6 +641,8 @@ object HubSync {
                     is PlanFollow.End -> Store.followEnd(ctx, act.ref, act.at)
                     null -> Unit
                 }
+                // Done in Backplan: Mom's shower or walk can be ticked here too.
+                if (f.state.status == StepStatus.DONE) Store.offerTick(ctx, Store.livePlans(ctx, now), listOf(PlanSteps.Change(null, f.state)), now)
             }
         } catch (e: Exception) {
             HubPrefs.setError(ctx, "Couldn't follow a step marked elsewhere: ${e.message ?: e.javaClass.simpleName}")
