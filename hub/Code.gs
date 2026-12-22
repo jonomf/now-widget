@@ -25,6 +25,10 @@
  *  - Optional: run "turnOnWeeklyCompaction" once (Sunday around 4am; it skips a week when there's
  *    little to gain). "turnOffWeeklyCompaction" stops it.
  *
+ * Backplan data (places, routines, lists, plans, trips) lives in its own tabs (see "Backplan data"
+ * below). To fill them once from another sheet: put that sheet's link in IMPORT_FROM, choose
+ * "importBackplanData" at the top and click Run, then set IMPORT_FROM back to ''.
+ *
  * The "log" sheet is append-only between compactions: never sort or delete its rows by hand (a
  * row's position is its seq).
  */
@@ -52,6 +56,8 @@ function doPost(e) {
   // A compaction holds the lock for a while: say so rather than fail with an error page.
   if (!lock.tryLock(25000)) return reply({ ok: false, error: 'busy (compacting?): it will sync again shortly' });
   try {
+    // Backplan's places, routines, lists, plans and trips: readable tabs beside the log.
+    if (req.data) return reply(dataRequest(req.data));
     const epoch = currentEpoch(props);
     // Apps from before compaction don't send an epoch: their cursor means nothing in a compacted
     // log, so they're stopped (with their changes kept on the device) rather than skip records.
@@ -322,4 +328,129 @@ function fit(r) {
 
 function reply(o) {
   return ContentService.createTextOutput(JSON.stringify(o)).setMimeType(ContentService.MimeType.JSON);
+}
+
+// ------------------------------------------------------------------ Backplan data
+
+/**
+ * Tabs Backplan keeps here, for reading and editing by hand (on the phone too). One row per thing:
+ * a routine has one row per step, in order; a list one row per item; a plan one row holding its
+ * whole YAML. Every cell is plain text. Rows can be edited, added or removed freely; a row's first
+ * cell says what it belongs to.
+ */
+const DATA_TABS = {
+  Places: ['name', 'address', 'notes'],
+  Routines: ['routine', 'step', 'minutes', 'notes', 'more'],
+  Lists: ['list', 'item'],
+  Plans: ['id', 'name', 'date', 'YAML'],
+  Trips: ['from', 'to', 'mode', 'minutes', 'source', 'entered'],
+};
+/** A sheet's link or id, only while running importBackplanData. Leave it '' otherwise. */
+const IMPORT_FROM = '';
+
+/**
+ * { op: "get" } answers every tab's rows (header left out). { op: "put", tab, key, rows, base }
+ * replaces the rows whose first cell is `key` (every row when `key` is null) with `rows`, if they
+ * still hash to `base` (rowsHash of what the device read; "*" skips the check).
+ */
+function dataRequest(d) {
+  const ss = SpreadsheetApp.getActiveSpreadsheet();
+  if (d.op === 'get') {
+    const tabs = {};
+    Object.keys(DATA_TABS).forEach(name => {
+      const sh = ss.getSheetByName(name);
+      tabs[name] = sh ? readTab(sh, DATA_TABS[name].length) : [];
+    });
+    return { ok: true, tabs: tabs, sheetUrl: ss.getUrl() };
+  }
+  if (d.op === 'put') {
+    const head = DATA_TABS[d.tab];
+    if (!head) return { ok: false, error: 'bad request: no tab ' + d.tab };
+    if (!Array.isArray(d.rows)) return { ok: false, error: 'bad request: rows' };
+    const key = d.key == null ? null : String(d.key);
+    const sh = ss.getSheetByName(d.tab) || makeDataTab(ss, d.tab);
+    const all = readTab(sh, head.length);
+    const mine = r => key === null || r[0] === key;
+    if (d.base !== '*' && rowsHash(all.filter(mine)) !== d.base) {
+      return { ok: false, error: 'changed: ' + d.tab + (key === null ? '' : ' / ' + key) + ' was changed elsewhere' };
+    }
+    const rows = cleanRows(d.rows, head.length).map(r => (key === null ? r : [key].concat(r.slice(1))));
+    let at = all.findIndex(mine);
+    if (at < 0) at = all.length;
+    const next = all.slice(0, at).filter(r => !mine(r)).concat(rows, all.slice(at).filter(r => !mine(r)));
+    writeTab(sh, all.length, next, head.length);
+    return { ok: true, hash: rowsHash(rows) };
+  }
+  return { ok: false, error: 'bad request: op' };
+}
+
+/** Rows as plain strings, as wide as the header; blank rows left out. */
+function cleanRows(rows, width) {
+  return rows.map(r => {
+    const out = [];
+    for (let i = 0; i < width; i++) out.push(r && r[i] != null ? String(r[i]).replace(/\r\n?/g, '\n') : '');
+    return out;
+  }).filter(r => r.some(c => c.trim() !== ''));
+}
+
+function readTab(sh, width) {
+  const n = sh.getLastRow() - 1;
+  if (n <= 0) return [];
+  return cleanRows(sh.getRange(2, 1, n, width).getDisplayValues(), width);
+}
+
+function writeTab(sh, had, rows, width) {
+  const used = Math.max(had, sh.getLastRow() - 1);
+  if (used > 0) sh.getRange(2, 1, used, width).clearContent();
+  if (!rows.length) return;
+  const short = rows.length + 1 - sh.getMaxRows();
+  if (short > 0) sh.insertRowsAfter(sh.getMaxRows(), short);
+  const range = sh.getRange(2, 1, rows.length, width);
+  range.setNumberFormat('@');
+  range.setValues(rows);
+}
+
+function makeDataTab(ss, name) {
+  const head = DATA_TABS[name];
+  const sh = ss.insertSheet(name);
+  sh.getRange(1, 1, 1, head.length).setValues([head]);
+  sh.setFrozenRows(1);
+  const extra = sh.getMaxColumns() - head.length;
+  if (extra > 0) sh.deleteColumns(head.length + 1, extra);
+  return sh;
+}
+
+/** Short fingerprint of some rows (the same function is in Backplan): devices send it back as `base`. */
+function rowsHash(rows) {
+  const s = JSON.stringify(rows);
+  let h = 5381;
+  for (let i = 0; i < s.length; i++) h = ((h * 33) ^ s.charCodeAt(i)) >>> 0;
+  return h.toString(16);
+}
+
+/** Run once from the editor, with IMPORT_FROM set: copies each Backplan tab of that sheet into an empty tab here. */
+function importBackplanData() {
+  if (!IMPORT_FROM) throw new Error('Put the link of the sheet to import from in IMPORT_FROM first.');
+  const m = /\/d\/([\w-]+)/.exec(IMPORT_FROM);
+  const from = SpreadsheetApp.openById(m ? m[1] : IMPORT_FROM);
+  const ss = SpreadsheetApp.getActiveSpreadsheet();
+  const lock = LockService.getScriptLock();
+  lock.waitLock(120000);
+  try {
+    const done = [];
+    Object.keys(DATA_TABS).forEach(name => {
+      const src = from.getSheetByName(name);
+      if (!src) return;
+      const width = DATA_TABS[name].length;
+      const rows = readTab(src, width);
+      const sh = ss.getSheetByName(name) || makeDataTab(ss, name);
+      const had = readTab(sh, width).length;
+      if (had) { done.push(name + ': kept (already has ' + had + ' rows)'); return; }
+      writeTab(sh, 0, rows, width);
+      done.push(name + ': ' + rows.length + ' rows');
+    });
+    Logger.log('Imported. ' + done.join('; ') + '. Set IMPORT_FROM back to \'\' and you can delete the other sheet.');
+  } finally {
+    lock.releaseLock();
+  }
 }

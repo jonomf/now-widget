@@ -164,6 +164,45 @@ next sync.
 Between compactions the sheet is append-only. Never sort or delete its rows by hand: `seq` is the
 row position.
 
+## Backplan data (tabs beside the log)
+
+Backplan keeps its places, routines, lists, plans and remembered trips in tabs of the hub's own
+spreadsheet, readable and editable by hand (on the phone too). They are not records and never go
+in the log. Every cell is plain text; row 1 is the header; a row's first cell says what it belongs
+to; blank rows are ignored.
+
+| tab | columns | one row per |
+|---|---|---|
+| `Places` | `name address notes` | named place (`home` is where plans start) |
+| `Routines` | `routine step minutes notes more` | step, in order. `step` is the title, with `wait: `, `buffer: `, `checklist: `, `include: ` or `leg: ` in front for those kinds; `more` holds any other keys of the step as a YAML map (`who: [me, mom]`, `use: bag`) |
+| `Lists` | `list item` | checklist item, in order |
+| `Plans` | `id name date YAML` | plan: its whole YAML in one cell; `name` and `date` are for reading only |
+| `Trips` | `from to mode minutes source entered` | remembered trip time |
+
+Same endpoint and key, with `data` in place of a sync:
+
+```json
+{ "key": "…", "data": { "op": "get" } }
+→ { "ok": true, "tabs": { "Places": [[…], …], "Routines": […], "Lists": […], "Plans": […], "Trips": […] }, "sheetUrl": "…" }
+
+{ "key": "…", "data": { "op": "put", "tab": "Routines", "key": "leaving-house", "rows": [[…], …], "base": "1a2b3c4d" } }
+→ { "ok": true, "hash": "…" }
+```
+
+- `get` answers every tab's rows without the header (a tab not made yet is `[]`).
+- `put` replaces the rows whose first cell is `key` with `rows` (their first cell is set to `key`),
+  where the first of them was, or at the end. `key: null` replaces the whole tab. `rows: []` removes
+  the group. A missing tab is made.
+- `base` is `rowsHash` of those rows as the device last read them (`[]` when new); if they have
+  changed since, the answer is `{ "ok": false, "error": "changed: …" }` and nothing is written.
+  `"*"` skips the check.
+- `rowsHash(rows)`: djb2 over `JSON.stringify(rows)` (rows of strings, as wide as the header):
+  `h = 5381; for each UTF-16 unit c: h = ((h * 33) ^ c) >>> 0`, as lowercase hex.
+- Data requests take the same script lock, need no `epoch`, and push nothing.
+- A hub from before this answers a data request as if it were a sync (no `tabs`): the device then
+  knows the script needs updating. Backplan sends `limit: 1`, `epoch: -1` and no `push` with it,
+  so that answer is one row at most and changes nothing.
+
 ## Compaction and the epoch
 
 The log grows with every version of every record (a `day` record carries a whole note each time a

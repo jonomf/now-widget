@@ -15,8 +15,8 @@ const CODE = fs.readFileSync(path.join(__dirname, '..', 'hub', 'Code.gs'), 'utf8
 
 // ------------------------------------------------------------------ Apps Script stand-ins
 
-function makeWorld() {
-  const w = { props: new Map(), sheets: [], lockHeld: false, triggers: [], hooks: {} };
+function makeWorld(code = CODE) {
+  const w = { others: {}, props: new Map(), sheets: [], lockHeld: false, triggers: [], hooks: {} };
   function sheet(name) {
     const s = {
       name, rows: [], maxRows: 1000, frozen: 0,
@@ -33,7 +33,8 @@ function makeWorld() {
       maxCols: 26,
       getMaxColumns: () => s.maxCols,
       deleteColumns: (at, n) => {
-        assert.ok(at > 7 && at + n - 1 <= s.maxCols, 'deletes only spare columns');
+        const width = s.name === 'log' || s.name.indexOf('log') === 0 ? 7 : (s.rows[0] || []).length;
+        assert.ok(at > width && at + n - 1 <= s.maxCols, 'deletes only spare columns');
         s.maxCols -= n;
       },
       deleteRows: (at, n) => {
@@ -55,6 +56,24 @@ function makeWorld() {
             }
             return out;
           },
+          getDisplayValues: () => {
+            const out = [];
+            for (let i = 0; i < nr; i++) {
+              const row = s.rows[r - 1 + i] || [];
+              const o = [];
+              for (let j = 0; j < nc; j++) o.push(row[c - 1 + j] == null ? '' : String(row[c - 1 + j]));
+              out.push(o);
+            }
+            return out;
+          },
+          clearContent: () => {
+            for (let i = 0; i < nr; i++) {
+              const row = s.rows[r - 1 + i];
+              if (row) for (let j = 0; j < nc; j++) row[c - 1 + j] = '';
+            }
+            while (s.rows.length && s.rows[s.rows.length - 1].every(x => x === '' || x === undefined)) s.rows.pop();
+          },
+          setNumberFormat: f => { s.format = f; },
           setValues: vals => {
             if (w.hooks.beforeWrite) w.hooks.beforeWrite(s, r, vals);
             for (let i = 0; i < nr; i++) {
@@ -79,13 +98,14 @@ function makeWorld() {
     getSheets: () => w.sheets.slice(),
     getUrl: () => 'https://docs.google.com/spreadsheets/d/test',
   };
+  w.ss = ss;
   const lock = {
     tryLock: () => { if (w.lockHeld) return false; w.lockHeld = true; return true; },
     waitLock: () => { if (w.lockHeld) throw new Error('lock timeout'); w.lockHeld = true; },
     releaseLock: () => { w.lockHeld = false; },
   };
   w.ctx = {
-    SpreadsheetApp: { getActiveSpreadsheet: () => ss, flush: () => {} },
+    SpreadsheetApp: { getActiveSpreadsheet: () => ss, flush: () => {}, openById: id => w.others[id] },
     PropertiesService: {
       getScriptProperties: () => ({
         getProperty: k => (w.props.has(k) ? w.props.get(k) : null),
@@ -113,7 +133,7 @@ function makeWorld() {
     JSON, Math, Number, String, Array, Map, Date, Error,
   };
   vm.createContext(w.ctx);
-  vm.runInContext(CODE, w.ctx);
+  vm.runInContext(code, w.ctx);
   w.ctx.PropertiesService.getScriptProperties().setProperty('KEY', 'k');
   w.ctx.setup();
   w.post = body => JSON.parse(w.ctx.doPost({ postData: { contents: JSON.stringify(Object.assign({ key: 'k' }, body)) } }).text);
@@ -462,6 +482,85 @@ test('random: three devices, edits, deletions, paging and compactions in any ord
     sameStore(newestOf(w.log().rows.slice(1)), truth, 'round ' + round + ' hub');
   }
   assert.ok(compactions > 10, 'compactions actually ran: ' + compactions);
+});
+
+// ------------------------------------------------------------------ Backplan data tabs
+
+const hashOf = rows => { const s = JSON.stringify(rows); let h = 5381; for (let i = 0; i < s.length; i++) h = ((h * 33) ^ s.charCodeAt(i)) >>> 0; return h.toString(16); };
+
+test('backplan data: get answers empty tabs before any are made, and needs the key', () => {
+  const w = makeWorld();
+  assert.strictEqual(w.post({ key: 'nope', data: { op: 'get' } }).error, 'wrong key');
+  const r = w.post({ data: { op: 'get' } });
+  assert.ok(r.ok);
+  assert.deepStrictEqual(Object.keys(r.tabs), ['Places', 'Routines', 'Lists', 'Plans', 'Trips']);
+  Object.values(r.tabs).forEach(t => assert.deepStrictEqual(t, []));
+  assert.ok(w.ss.getSheetByName('log'), 'the log is untouched');
+  assert.strictEqual(w.log().rows.length, 1, 'nothing pushed to the log');
+});
+
+test('backplan data: put makes the tab with its header, replaces one group in place, checks base', () => {
+  const w = makeWorld();
+  const put = (tab, key, rows, base) => w.post({ data: { op: 'put', tab, key, rows, base } });
+  let r = put('Routines', 'a', [['a', 'Step 1', '10', '', ''], ['x', 'Step 2', 5, null]], hashOf([]));
+  assert.ok(r.ok, JSON.stringify(r));
+  assert.strictEqual(r.hash, hashOf([['a', 'Step 1', '10', '', ''], ['a', 'Step 2', '5', '', '']]));
+  put('Routines', 'b', [['b', 'Other', '', 'n', '']], hashOf([]));
+  const sh = w.ss.getSheetByName('Routines');
+  assert.deepStrictEqual(sh.rows[0], ['routine', 'step', 'minutes', 'notes', 'more']);
+  assert.strictEqual(sh.frozen, 1);
+  assert.strictEqual(sh.format, '@', 'plain text cells');
+  // a stale base is refused and changes nothing
+  r = put('Routines', 'a', [['a', 'Lost', '', '', '']], hashOf([]));
+  assert.ok(!r.ok && /^changed/.test(r.error));
+  // the right base replaces only that group, where it was
+  r = put('Routines', 'a', [['a', 'New 1', '', '', ''], ['a', 'New 2', '', '', ''], ['a', 'New 3', '', '', '']], hashOf([['a', 'Step 1', '10', '', ''], ['a', 'Step 2', '5', '', '']]));
+  assert.ok(r.ok);
+  const got = w.post({ data: { op: 'get' } }).tabs.Routines;
+  assert.deepStrictEqual(got.map(x => x[0] + ':' + x[1]), ['a:New 1', 'a:New 2', 'a:New 3', 'b:Other']);
+  // shrinking leaves no old rows behind; an empty group is a deletion
+  assert.ok(put('Routines', 'a', [], '*').ok);
+  assert.deepStrictEqual(w.post({ data: { op: 'get' } }).tabs.Routines, [['b', 'Other', '', 'n', '']]);
+});
+
+test('backplan data: whole-tab puts (key null), multi-line cells, blank rows dropped, bad requests', () => {
+  const w = makeWorld();
+  const yaml = 'target:\n  title: x\r\nsteps: []';
+  let r = w.post({ data: { op: 'put', tab: 'Plans', key: 'p1', rows: [['p1', 'X', '2027-01-02', yaml]], base: hashOf([]) } });
+  assert.ok(r.ok);
+  assert.strictEqual(w.post({ data: { op: 'get' } }).tabs.Plans[0][3], 'target:\n  title: x\nsteps: []');
+  r = w.post({ data: { op: 'put', tab: 'Places', key: null, rows: [['home', '1 A St', ''], ['', '', ''], ['work', '2 B St', 'x']], base: hashOf([]) } });
+  assert.ok(r.ok);
+  r = w.post({ data: { op: 'put', tab: 'Places', key: null, rows: [['home', '3 C St', '']], base: r.hash } });
+  assert.ok(r.ok);
+  assert.deepStrictEqual(w.post({ data: { op: 'get' } }).tabs.Places, [['home', '3 C St', '']]);
+  assert.ok(/^bad request/.test(w.post({ data: { op: 'put', tab: 'log', key: null, rows: [], base: '*' } }).error));
+  assert.ok(/^bad request/.test(w.post({ data: { op: 'nope' } }).error));
+  assert.strictEqual(w.log().rows.length, 1, 'the log is untouched');
+});
+
+test('backplan data: a data request works after a compaction from any app, and syncing still works', () => {
+  const w = makeWorld();
+  const d = new Device(w, 'ph-a');
+  d.edit('ph-a:e:1', { start: 1 }); d.sync(); d.edit('ph-a:e:1', { start: 2 }); d.sync();
+  w.ctx.compact();
+  assert.ok(w.post({ data: { op: 'get' } }).ok, 'no epoch needed for data');
+  assert.ok(d.sync().ok);
+});
+
+test('importBackplanData copies tabs into empty ones only', () => {
+  const code = CODE.replace("const IMPORT_FROM = '';", "const IMPORT_FROM = 'https://docs.google.com/spreadsheets/d/src/edit';");
+  const w = makeWorld(code);
+  const other = makeWorld();
+  other.post({ data: { op: 'put', tab: 'Places', key: null, rows: [['home', '1 A St', '']], base: '*' } });
+  other.post({ data: { op: 'put', tab: 'Lists', key: 'bag', rows: [['bag', 'Keys'], ['bag', 'Phone']], base: '*' } });
+  w.post({ data: { op: 'put', tab: 'Lists', key: 'mine', rows: [['mine', 'Kept']], base: '*' } });
+  w.others.src = other.ss;
+  w.ctx.importBackplanData();
+  const tabs = w.post({ data: { op: 'get' } }).tabs;
+  assert.deepStrictEqual(tabs.Places, [['home', '1 A St', '']]);
+  assert.deepStrictEqual(tabs.Lists, [['mine', 'Kept']]);
+  assert.ok(!/1 A St|Keys/.test(w.logged), 'the log message names no values');
 });
 
 module.exports = { makeWorld, Device };
