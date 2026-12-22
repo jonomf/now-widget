@@ -54,7 +54,7 @@ class WeekNoteTest {
         )
         val text = WeekNote.render(WeekData(days, listOf("Exercise" to h), mapOf("Robin" to "Robin Doe")))
         assertEquals("""
-            #log-now-week
+            #log-now-week #ai-gen
 
             - Mon [[2026-1-5]]
             - Tue [[2026-01-06]]
@@ -77,7 +77,7 @@ class WeekNoteTest {
             ## feelings
             - [[2026-1-5]]: 🙂 good · 😐 meh · calm, tired
         """.trimIndent() + "\n", text)
-        assertEquals("#log-now-week\n\n- Mon [[2026-1-5]]\n", WeekNote.render(WeekData(listOf(WeekDay(data(5, emptyList()), "2026-1-5")))))
+        assertEquals("#log-now-week #ai-gen\n\n- Mon [[2026-1-5]]\n", WeekNote.render(WeekData(listOf(WeekDay(data(5, emptyList()), "2026-1-5")))))
     }
 
     // --- Writing safely ---
@@ -124,10 +124,10 @@ class WeekNoteTest {
 
     @Test
     fun aNoteMadeElsewhereIsLeftAloneAndTheOtherNameUsed() {
-        val f = Folder(linkedMapOf(a to "#log-now-week\nsomebody's words\n"))
+        val f = Folder(linkedMapOf(a to "#log-now-week #ai-gen\nsomebody's words\n"))
         val l = Mem()
         assertEquals(WeekNote.Result.Written("2026-W51 (now week list)"), WeekNote.write("2026-W51", "one\n", l, f))
-        assertEquals("#log-now-week\nsomebody's words\n", f.files[a])
+        assertEquals("#log-now-week #ai-gen\nsomebody's words\n", f.files[a])
         assertEquals("one\n", f.files[b])
         // It stays with the second name, even once the first is free.
         f.files.remove(a)
@@ -153,15 +153,15 @@ class WeekNoteTest {
         val f = Folder()
         val l = Mem()
         f.failWrite = true
-        assertTrue(WeekNote.write("2026-W51", "#log-now-week\n", l, f) is WeekNote.Result.Failed)
+        assertTrue(WeekNote.write("2026-W51", "#log-now-week #ai-gen\n", l, f) is WeekNote.Result.Failed)
         assertEquals("#log-", f.files[a])
         f.failWrite = false
-        assertEquals(WeekNote.Result.Written("2026-W51 (now week)"), WeekNote.write("2026-W51", "#log-now-week\n", l, f))
+        assertEquals(WeekNote.Result.Written("2026-W51 (now week)"), WeekNote.write("2026-W51", "#log-now-week #ai-gen\n", l, f))
         f.failWrite = true
-        WeekNote.write("2026-W51", "#log-now-week\nx\n", l, f)
+        WeekNote.write("2026-W51", "#log-now-week #ai-gen\nx\n", l, f)
         f.failWrite = false
         f.files[a] = "something of his"
-        assertEquals(WeekNote.Result.Written("2026-W51 (now week list)"), WeekNote.write("2026-W51", "#log-now-week\nx\n", l, f))
+        assertEquals(WeekNote.Result.Written("2026-W51 (now week list)"), WeekNote.write("2026-W51", "#log-now-week #ai-gen\nx\n", l, f))
         assertEquals("something of his", f.files[a])
     }
 }

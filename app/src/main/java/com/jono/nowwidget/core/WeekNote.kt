@@ -18,7 +18,7 @@ data class WeekData(val days: List<WeekDay>, val categories: List<Pair<String, L
  * there's no file, a blank one, or exactly what this app last wrote ([write]).
  */
 object WeekNote {
-    const val FIRST_LINE = "#log-now-week"
+    const val FIRST_LINE = "#log-now-week #ai-gen"
     private val OURS = Regex("^\\d{4}-W\\d{2} \\(now week(?: list)?\\)$")
     private val HIS = Regex("^\\d{4}-W\\d{2}$")
 

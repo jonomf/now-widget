@@ -87,7 +87,10 @@ data class DayData(
  * rewritten.
  */
 object ObsidianDay {
-    const val FIRST_LINE = "#log-now"
+    const val FIRST_LINE = "#log-now #ai-gen"
+
+    /** First lines of notes this app wrote before they were tagged #ai-gen: still ours. */
+    val OWN_FIRST_LINES = setOf(FIRST_LINE, "#log-now")
 
     /** Day key as export_day and export_state store it, and as the file name starts: unpadded. */
     fun key(year: Int, month: Int, day: Int): String = "$year-$month-$day"

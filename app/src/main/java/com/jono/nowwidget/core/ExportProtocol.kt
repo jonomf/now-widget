@@ -68,7 +68,7 @@ object WriteTarget {
 
     /**
      * Looks only at the file with exactly [name]; a `(now) (1)` copy is never chosen. A file that
-     * exists must start with `#log-now` (a leading BOM is fine) or be empty, else it is somebody's
+     * exists must start with `#log-now` or `#log-now #ai-gen` (a leading BOM is fine) or be empty, else it is somebody's
      * note and is left alone. The one exception is [interrupted], the document id of a write of
      * ours that was cut short (it may hold only the first few characters): that file is ours.
      */
@@ -80,8 +80,8 @@ object WriteTarget {
         if (interrupted != null && file.docId == interrupted) return Decision.Use(file.docId)
         val text = head(file.docId).removePrefix("﻿")
         val first = text.lineSequence().firstOrNull()?.trim() ?: ""
-        if (text.isNotBlank() && first != ObsidianDay.FIRST_LINE) {
-            return Decision.Refuse("$name isn't one of this app's notes (its first line isn't ${ObsidianDay.FIRST_LINE}), so it was left alone")
+        if (text.isNotBlank() && first !in ObsidianDay.OWN_FIRST_LINES) {
+            return Decision.Refuse("$name isn't one of this app's notes (its first line isn't #log-now), so it was left alone")
         }
         return Decision.Use(file.docId)
     }

@@ -74,7 +74,7 @@ class ObsidianDayTest {
     @Test
     fun fullRealisticDay() {
         val expected = """
-            #log-now
+            #log-now #ai-gen
             At [[The Loft]] w [[Sam]] and [[Dulce]] in [[2025-4 Trip Home]]
 
             - 7:30a–8:15a 🍽️ Eat w [[Dulce]] at [[The Loft]]
@@ -105,7 +105,7 @@ class ObsidianDayTest {
             ),
         )
         assertEquals(
-            "#log-now\n\n- 9:40a Woke up early\n- 9:05p 😐 meh · bored\n",
+            "#log-now #ai-gen\n\n- 9:40a Woke up early\n- 9:05p 😐 meh · bored\n",
             ObsidianDay.render(d),
         )
         assertTrue(ObsidianDay.hasContent(d))
@@ -114,16 +114,16 @@ class ObsidianDayTest {
     @Test
     fun nothingAtAllIsJustTheTag() {
         val d = day(emptyList(), listOf(DayMoment(t(10), MomentKind.NOTE)))
-        assertEquals("#log-now\n", ObsidianDay.render(d))
+        assertEquals("#log-now #ai-gen\n", ObsidianDay.render(d))
         assertFalse(ObsidianDay.hasContent(d))
-        assertEquals("#log-now\n", ObsidianDay.render(day(emptyList())))
+        assertEquals("#log-now #ai-gen\n", ObsidianDay.render(day(emptyList())))
     }
 
     @Test
     fun onlyARunningSpan() {
         val d = day(listOf(span(1, 5, "Work", "💼", "Work", t(9, 5), t(9, 50), running = true)))
         assertEquals(
-            "#log-now\n\n- 9:05a– 💼 Work (running)\n\n## totals\n- Work 45m\n",
+            "#log-now #ai-gen\n\n- 9:05a– 💼 Work (running)\n\n## totals\n- Work 45m\n",
             ObsidianDay.render(d),
         )
     }
@@ -140,7 +140,7 @@ class ObsidianDayTest {
         )
         assertEquals(
             """
-            #log-now
+            #log-now #ai-gen
 
             - 11:50p–1:20a 🎮 Games — one more round
             - 1:20a–4a 😴 Sleep
@@ -172,7 +172,7 @@ class ObsidianDayTest {
         )
         assertEquals(
             """
-            #log-now
+            #log-now #ai-gen
             At [[The Loft]] w [[Sam]] and [[Dulce]]
 
             - 9a–11:30a 💼 Work w [[Sam]] at [[The Loft]]
@@ -199,7 +199,7 @@ class ObsidianDayTest {
             ),
         )
         assertEquals(
-            "#log-now\n\n" +
+            "#log-now #ai-gen\n\n" +
                 "- 9a–10a 💼 Work\n" +
                 "\t- 9:10a first line\n" +
                 "\t  second line\n" +
@@ -244,7 +244,7 @@ class ObsidianDayTest {
             listOf(span(1, 8, "Hobby", "🎨", "Play", t(9), t(10), listOf("Pipe|Name"), listOf("Café #2"), "Trip [[x]]")),
         )
         assertEquals(
-            "#log-now\nAt Café #2 w Pipe|Name in Trip [[x]]\n\n- 9a–10a 🎨 Hobby w Pipe|Name at Café #2\n\n## totals\n- Play 1h\n",
+            "#log-now #ai-gen\nAt Café #2 w Pipe|Name in Trip [[x]]\n\n- 9a–10a 🎨 Hobby w Pipe|Name at Café #2\n\n## totals\n- Play 1h\n",
             ObsidianDay.render(d),
         )
     }
@@ -259,14 +259,14 @@ class ObsidianDayTest {
             ),
         )
         val lines = ObsidianDay.render(d).lines()
-        assertEquals("#log-now", lines[0])
+        assertEquals("#log-now #ai-gen", lines[0])
         assertEquals("in [[Trip A]]", lines[1])
         assertEquals("- 9a–11a 🎨 Hobby", lines[3])
         assertEquals("- 11a–12p 💼 Work in [[Trip B]]", lines[4])
         assertEquals("- 12p–1p 💼 Work", lines[5])
         // No place, nobody, no context: no header line, one blank line after the tag.
         val bare = ObsidianDay.render(day(listOf(span(1, 5, "Work", "💼", "Work", t(9), t(10)))))
-        assertEquals("#log-now\n\n- 9a–10a 💼 Work\n\n## totals\n- Work 1h\n", bare)
+        assertEquals("#log-now #ai-gen\n\n- 9a–10a 💼 Work\n\n## totals\n- Work 1h\n", bare)
     }
 
     @Test
@@ -292,7 +292,7 @@ class ObsidianDayTest {
             ),
         )
         assertEquals(
-            "#log-now\n\n- 8a calm, rested\n- 9a **Big day** — starting\n- 10a 🎢 Up and Down\n",
+            "#log-now #ai-gen\n\n- 8a calm, rested\n- 9a **Big day** — starting\n- 10a 🎢 Up and Down\n",
             ObsidianDay.render(d),
         )
     }
@@ -345,7 +345,7 @@ class ObsidianDayTest {
         val d = DayData(2025, 4, 9, spans, moments, utc, sleep = SleepLine(t(7, 10) - (7 * 60 + 30) * 60_000L, t(7, 10), false), exerciseMs = 30 * 60_000L)
         val text = ObsidianDay.render(d)
         assertTrue(text, text.contains("\n- 7:10a 😴 Woke\n"))
-        assertTrue("the full sleep line near the top", text.startsWith("#log-now\n😴 11:40p–7:10a · 7h30\n"))
+        assertTrue("the full sleep line near the top", text.startsWith("#log-now #ai-gen\n😴 11:40p–7:10a · 7h30\n"))
         assertTrue(text, text.contains("\n\t- 10a 🚶 Walk · 30 min\n"))
         assertTrue(text, text.contains("\n- Work 3h\n- Sleep 7h30\n- Exercise 30m\n"))
         // Only readings: still a day worth writing.
@@ -383,7 +383,7 @@ class ObsidianDayTest {
         assertEquals("blank tallies are left out", ObsidianDay.render(fullDay()), ObsidianDay.render(fullDay().copy(tallies = "  ")))
         // A day with only readings still gets its totals section.
         val only = day(emptyList(), listOf(DayMoment(t(9), MomentKind.TRACKER, tracker = "💧 Water · 1 glasses"))).copy(tallies = "Water 1")
-        assertEquals("#log-now\n\n- 9a 💧 Water · 1 glasses\n\n## totals\n- Water 1\n", ObsidianDay.render(only))
+        assertEquals("#log-now #ai-gen\n\n- 9a 💧 Water · 1 glasses\n\n## totals\n- Water 1\n", ObsidianDay.render(only))
     }
 
     @Test
@@ -430,7 +430,7 @@ class ObsidianDayTest {
         )
         assertEquals(
             """
-            #log-now
+            #log-now #ai-gen
             w [[Sam]]
 
             - 9a–10:40a 🎨 Hobby — painting the fence w [[Sam]]
