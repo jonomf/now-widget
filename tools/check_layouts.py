@@ -17,7 +17,7 @@ need={
  'widget_strip':'root head cur_emoji cur_name cur_elapsed cur_since slots btn_note update_symbol flow_controls flow_top flow_bottom1 flow_bottom2 quick btn_quick_note btn_plus',
  'widget_block':'root head cur_emoji cur_name cur_elapsed cur_since bar people_inline people_row places_row context_row grid breakdown btn_note update_symbol started_box plan_box',
  'slot':'slot_root slot_emoji slot_label','slot_compact':'slot_root slot_emoji slot_label','slot_big':'slot_root slot_emoji slot_label',
- 'row':'row','row_fixed':'row','chip':'chip','breakdown_row':'b_root b_name b_time',
+ 'slot_wheel':'slot_root','row':'row','row_fixed':'row','chip':'chip','breakdown_row':'b_root b_name b_time',
  'notif_collapsed':'row','notif_big':'grid people_row started_box plan_box','plan_line':'plan_line plan_title plan_buttons','plan_strip':'plan_line plan_title plan_buttons','plan_title':'plan_title','plan_row':'row','plan_btn':'flow_btn','plan_chip':'flow_btn','started_row':'started_row started_label','flow_steps':'flow_steps','flow_btn':'flow_btn','flow_ctl_row':'row'}
 for l,v in need.items():
     m=set(v.split())-ids[l]

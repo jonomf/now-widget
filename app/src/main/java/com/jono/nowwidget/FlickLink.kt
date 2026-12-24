@@ -2,6 +2,7 @@ package com.jono.nowwidget
 
 import android.app.Activity
 import android.app.BroadcastOptions
+import android.app.PendingIntent
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
@@ -23,6 +24,10 @@ object FlickLink {
     const val ACTION_RING_REQUEST = "com.jono.nowwidget.action.RING_REQUEST"
     const val ACTION_DOING = "com.jono.nowwidget.action.DOING"
     const val ACTION_NOTE = "com.jono.nowwidget.action.NOTE"
+    /** Opens Flick's "what are you doing?" ring. */
+    const val ACTION_WHEEL = "com.jono.flick.action.WHEEL"
+    private const val WHEEL_ACTIVITY = "com.jono.flick.NowWheel"
+    private const val PERMISSION_RING = "com.jono.flick.permission.RING"
     private const val CERT = "3F89159BCC57A8125131B6D49511BE9D54010D77B560B7450EEEC2681D140579"
     private val certBytes: ByteArray by lazy { CERT.chunked(2).map { it.toInt(16).toByte() }.toByteArray() }
 
@@ -38,6 +43,22 @@ object FlickLink {
 
     /** Whether [pkg] (a sender Android named) is Flick. */
     fun isFlick(ctx: Context, pkg: String?): Boolean = pkg == PKG && installed(ctx)
+
+    /**
+     * The widget's wheel button: opens Flick's ring, which Flick centres on the screen's width, level
+     * with the button. Null (no button) without Flick, or with a Flick too old to take it.
+     */
+    fun wheel(ctx: Context): PendingIntent? = try {
+        val i = Intent(ACTION_WHEEL).setClassName(PKG, WHEEL_ACTIVITY)
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_NO_ANIMATION)
+        if (!installed(ctx) || ctx.packageManager.resolveActivity(i, 0) == null ||
+            ctx.checkSelfPermission(PERMISSION_RING) != PackageManager.PERMISSION_GRANTED
+        ) null
+        // Mutable, so the launcher can add where the button is on screen; it can only ever open Flick.
+        else PendingIntent.getActivity(ctx, 16, i, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_MUTABLE)
+    } catch (e: Exception) {
+        null
+    }
 
     /** The ring as the widget [s] shows things now. */
     fun ring(ctx: Context, s: Snapshot): Map<String, Any?> {

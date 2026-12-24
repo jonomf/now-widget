@@ -383,7 +383,11 @@ object WidgetRenderer {
             rv.setViewLayoutWidth(R.id.head, if (k.quick) headDp - QUICK_HEAD_TRIM else headDp, TypedValue.COMPLEX_UNIT_DIP)
             quick(ctx, rv, s, k.quick)
             // With its own ＋ beside them, the buttons are all activities.
-            grid(ctx, rv, R.id.slots, R.layout.row, R.layout.slot_compact, s, k.cols, if (step != null) k.rows - 1 else k.rows, withPlus = !k.quick, lead = step)
+            // The 2×1: a button for Flick's wheel before the ＋. Beside a step there's one row, a cell wider for it.
+            val wheel = if (k == Kind.STRIP_S) FlickLink.wheel(ctx)?.let { wheelSlot(ctx, it) } else null
+            val cols = if (wheel != null && step != null) k.cols + 1 else k.cols
+            grid(ctx, rv, R.id.slots, R.layout.row, R.layout.slot_compact, s, cols, if (step != null) k.rows - 1 else k.rows,
+                withPlus = !k.quick, lead = step, wheel = wheel)
         }
         if (isBlock) {
             // Sizes share this layout and Android may reapply one onto another's views, so every
@@ -836,19 +840,20 @@ object WidgetRenderer {
         withPlus: Boolean = true,
         /** A row before the buttons (a plan's step on the strips). */
         lead: RemoteViews? = null,
+        /** Flick's wheel button, in the cell after the activities (before ＋). */
+        wheel: RemoteViews? = null,
     ) {
         // Android can reapply an update onto the views already showing, so always clear first.
         rv.removeAllViews(container)
         if (lead != null) rv.addView(container, lead)
         // ＋ is always the last button: after the activities, or in the last cell when they don't all fit.
-        val picks = s.picks(if (withPlus) CheckInFlow.itemsBeforePlus(Int.MAX_VALUE, cols * rows) else cols * rows)
-        val cells: List<Act?> = if (withPlus) picks + listOf<Act?>(null) else picks
+        val room = cols * rows - (if (wheel != null) 1 else 0)
+        val picks = s.picks(if (withPlus) CheckInFlow.itemsBeforePlus(Int.MAX_VALUE, room) else room)
+        val cells = picks.map { a -> slot(ctx, slotLayout, a, a.id == s.act?.id, extra = s.extras.any { it.id == a.id }) } +
+            listOfNotNull(wheel, if (withPlus) plusSlot(ctx, slotLayout) else null)
         cells.chunked(cols).forEach { chunk ->
             val row = RemoteViews(ctx.packageName, rowLayout)
-            chunk.forEach { a ->
-                row.addView(R.id.row, if (a == null) plusSlot(ctx, slotLayout) else
-                    slot(ctx, slotLayout, a, a.id == s.act?.id, extra = s.extras.any { it.id == a.id }))
-            }
+            chunk.forEach { row.addView(R.id.row, it) }
             repeat(cols - chunk.size) {
                 val filler = RemoteViews(ctx.packageName, slotLayout)
                 filler.setViewVisibility(R.id.slot_root, View.INVISIBLE)
@@ -856,6 +861,13 @@ object WidgetRenderer {
             }
             rv.addView(container, row)
         }
+    }
+
+    /** The 2×1's button for Flick's "what are you doing?" wheel. */
+    private fun wheelSlot(ctx: Context, open: PendingIntent): RemoteViews {
+        val v = RemoteViews(ctx.packageName, R.layout.slot_wheel)
+        v.setOnClickPendingIntent(R.id.slot_root, open)
+        return v
     }
 
     /** The activity buttons' ＋: say what you're doing in your own words. */

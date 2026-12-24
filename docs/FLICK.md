@@ -41,6 +41,15 @@ never waits for Now when it opens. Flick can also ask for a fresh copy: explicit
       "spare": ["NOTHING", "NOTE"]  // the two remaining directions
     }
 
+## Now → Flick: open the ring
+
+Now's 2×1 widget has a button for the wheel: an explicit activity start of `com.jono.flick/.NowWheel` with
+action `com.jono.flick.action.WHEEL`, which requires `com.jono.flick.permission.RING` like the ring itself.
+The launcher adds the button's place on screen (the intent's source bounds, so the PendingIntent is mutable).
+Flick opens the doing ring at once, in the middle of the screen's width and level with the button (moved
+only as far as needed to stay on screen), even with "Ask what I'm doing first" off. Now shows the button
+only when the installed Flick takes it.
+
 ## Flick → Now: the answer
 
 Explicit broadcast `com.jono.nowwidget.action.DOING` to package com.jono.nowwidget, extras:
