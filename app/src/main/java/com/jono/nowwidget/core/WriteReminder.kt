@@ -181,13 +181,19 @@ object WriteReminder {
         return if (day && week) "Write about today and your week" else if (week) "Write about your week" else "Write about today"
     }
 
-    /** "2 gaps to fill first", counts only, so it's fine on the lock screen; blank when there's nothing. */
-    fun hint(r: DayRecap): String {
+    /**
+     * "2 steps unmarked · 2 gaps to fill first": counts only, so it's fine on the lock screen; blank when
+     * there's nothing. [r] null: gaps aren't asked about (the setting is off). [steps]: the day's plan
+     * steps that still need a Done or a Skip ([PlanDay.unmarked]).
+     */
+    fun hint(r: DayRecap?, steps: Int = 0): String {
         val parts = ArrayList<String>()
-        val g = r.closedGaps.size
-        val u = r.unlabelled.size
+        val g = r?.closedGaps?.size ?: 0
+        val u = r?.unlabelled?.size ?: 0
         if (g > 0) parts.add(if (g == 1) "1 gap" else "$g gaps")
         if (u > 0) parts.add("$u unlabelled")
-        return if (!r.logged || parts.isEmpty()) "" else parts.joinToString(" and ") + " to fill first"
+        val gaps = if (r == null || !r.logged || parts.isEmpty()) "" else parts.joinToString(" and ") + " to fill first"
+        val marks = if (steps <= 0) "" else if (steps == 1) "1 step unmarked" else "$steps steps unmarked"
+        return listOf(marks, gaps).filter { it.isNotEmpty() }.joinToString(" · ")
     }
 }

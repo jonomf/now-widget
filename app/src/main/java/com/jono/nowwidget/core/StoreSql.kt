@@ -268,6 +268,12 @@ object StoreSql {
     const val PLAN_VERSION = "SELECT v, dev FROM plan WHERE gid = ?"
     /** Active plans whose deadline is after a time (the stale limit, or a day being recapped). */
     const val PLANS_ACTIVE = "SELECT json FROM plan WHERE active = 1 AND deadline > ? ORDER BY deadline, gid"
+    /** Every plan (active or closed, not deleted) whose deadline is after a time: the plans a past day may have run. */
+    const val PLANS_SINCE = "SELECT json FROM plan WHERE json <> '' AND deadline > ? ORDER BY deadline, gid"
+    /** Where each step's earliest entry starts (entries made for a step carry its ref in `plan`). */
+    const val STEP_ENTRY_STARTS = "SELECT plan, MIN(start_ms) FROM entry WHERE plan IS NOT NULL GROUP BY plan"
+    /** One entry's start, for the entry a step was logged as. */
+    const val ENTRY_START = "SELECT start_ms FROM entry WHERE id = ?"
     /** When the last plan record came in (NULL: never). */
     const val PLAN_LAST = "SELECT MAX(received) FROM plan"
 

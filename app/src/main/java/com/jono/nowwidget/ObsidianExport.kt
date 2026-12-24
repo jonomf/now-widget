@@ -320,12 +320,22 @@ object ObsidianExport {
      * and nothing was ever written for it, [everWritten]).
      */
     fun renderDay(ctx: Context, lk: Lookups, dayStart: Long, now: Long, everWritten: Boolean): String? {
-        val data = dayData(ctx, lk, dayStart, now)
+        val data = withPlans(ctx, dayData(ctx, lk, dayStart, now), dayStart, now)
         return when {
             ObsidianDay.onlyImported(data) && !Prefs.exportImported(ctx) -> null
             !ObsidianDay.hasContent(data) && !everWritten -> null
             else -> ObsidianDay.render(data)
         }
+    }
+
+    /** The plans that ran that day, planned against actual ([PlanDay]), for the (now) note and the week's list. */
+    private fun withPlans(ctx: Context, data: DayData, dayStart: Long, now: Long): DayData {
+        val plans = try {
+            Store.planDay(ctx, dayStart, DiaryDay.add(dayStart, 1), now)
+        } catch (e: Exception) {
+            emptyList()
+        }
+        return if (plans.isEmpty()) data else data.copy(plans = plans)
     }
 
     fun parseKey(key: String): Triple<Int, Int, Int>? {
@@ -465,7 +475,7 @@ object ObsidianExport {
         val his = Store.dayNoteFiles(ctx)
         val monday = DiaryDay.startOf(y, m, d)
         val days = (0..6).map { DiaryDay.add(monday, it) }.map { start ->
-            val data = dayData(ctx, lk, start, now)
+            val data = withPlans(ctx, dayData(ctx, lk, start, now), start, now)
             val date = Triple(data.year, data.month, data.day)
             // His own spelling of the note (2026-1-5 or 2026-01-05) when it's there.
             WeekDay(data, ObsidianUri.dayNote(his, date)?.name?.dropLast(3) ?: ObsidianDay.key(date.first, date.second, date.third))
