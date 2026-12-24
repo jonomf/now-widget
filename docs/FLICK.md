@@ -56,7 +56,7 @@ Explicit broadcast `com.jono.nowwidget.action.DOING` to package com.jono.nowwidg
 
 - `pick`: `UP` | `ACT` | `NOTHING` | `NOTE` | `FEEL`
 - `act` (Long) for ACT; `ref` and `tap` echoed from `up` for UP (Now ignores them if the offer changed meanwhile)
-- `feel` (Int 1–5) for FEEL, about what's on now
+- `feel` (Int 1–5) for FEEL, about what's on now: 1 is the frown, 5 the smile. Now turns it into its own mood level (1 best, 5 worst) as `6 - feel`.
 - `at` (Long ms): when the flick ended
 
 Now applies it exactly as its own widget buttons would (same rules for steps, Mom link, undo), and pushes

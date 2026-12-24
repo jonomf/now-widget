@@ -104,7 +104,8 @@ object FlickRing {
         "UP" -> if (ref.isNullOrEmpty() || tap.isNullOrEmpty()) null else Pick.Up(ref, tap)
         "ACT" -> act?.takeIf { it != IDLE && it > 0 }?.let { Pick.Activity(it) }
         "NOTHING" -> Pick.Nothing
-        "FEEL" -> feel?.takeIf { it in 1..5 }?.let { Pick.Feel(it) }
+        // Flick's faces go 1 = frown to 5 = smile; Now's mood levels go 1 = best (rad) to 5 = worst.
+        "FEEL" -> feel?.takeIf { it in 1..5 }?.let { Pick.Feel(6 - it) }
         else -> null
     }
 
