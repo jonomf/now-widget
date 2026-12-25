@@ -150,20 +150,28 @@
             </intent-filter>
         </receiver>
 
-        <!-- Flick's Note direction: opens the note entry, only for Flick signed with its own key (FlickNoteActivity). -->
-        <activity
-            android:name=".FlickNoteActivity"
-            android:excludeFromRecents="true"
+        <!-- Flick opens these two directly: the note entry, and the full panel (the centre of its Now wheel).
+             Only an app holding DOING can, and only Flick's certificate gets it. -->
+        <activity-alias
+            android:name=".FlickNote"
             android:exported="true"
-            android:noHistory="true"
-            android:taskAffinity=""
-            android:theme="@android:style/Theme.NoDisplay">
+            android:permission="com.jono.nowwidget.permission.DOING"
+            android:targetActivity=".QuickNoteActivity">
             <intent-filter>
                 <action android:name="com.jono.nowwidget.action.NOTE" />
+                <category android:name="android.intent.category.DEFAULT" />
+            </intent-filter>
+        </activity-alias>
+        <activity-alias
+            android:name=".FlickPanel"
+            android:exported="true"
+            android:permission="com.jono.nowwidget.permission.DOING"
+            android:targetActivity=".PanelActivity">
+            <intent-filter>
                 <action android:name="com.jono.nowwidget.action.PANEL" />
                 <category android:name="android.intent.category.DEFAULT" />
             </intent-filter>
-        </activity>
+        </activity-alias>
 
         <!-- Lets the Widget Updater find this app and tell it when a new build is out. -->
         <receiver

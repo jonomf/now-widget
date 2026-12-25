@@ -71,3 +71,5 @@ Flick's certificate.
 ## The full panel
 
 The centre of Flick's Now wheel opens `com.jono.nowwidget.action.PANEL` (an activity, like NOTE; only from Flick): Now's full panel.
+
+NOTE and PANEL are aliases of Now's own screens, behind `com.jono.nowwidget.permission.DOING` (only Flick's certificate has it).

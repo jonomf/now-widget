@@ -1,6 +1,5 @@
 package com.jono.nowwidget
 
-import android.app.Activity
 import android.app.BroadcastOptions
 import android.app.PendingIntent
 import android.content.BroadcastReceiver
@@ -8,7 +7,6 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Build
-import android.os.Bundle
 import com.jono.nowwidget.core.FlickRing
 import com.jono.nowwidget.core.IDLE
 
@@ -23,9 +21,6 @@ object FlickLink {
     const val ACTION_RING = "com.jono.flick.action.RING"
     const val ACTION_RING_REQUEST = "com.jono.nowwidget.action.RING_REQUEST"
     const val ACTION_DOING = "com.jono.nowwidget.action.DOING"
-    const val ACTION_NOTE = "com.jono.nowwidget.action.NOTE"
-    /** The centre of Flick's Now wheel: the full panel. */
-    const val ACTION_PANEL = "com.jono.nowwidget.action.PANEL"
     /** Opens Flick's "what are you doing?" ring. */
     const val ACTION_WHEEL = "com.jono.flick.action.WHEEL"
     private const val WHEEL_ACTIVITY = "com.jono.flick.NowWheel"
@@ -153,33 +148,5 @@ class FlickDoingReceiver : BroadcastReceiver() {
             x.getString("pick"), num("act")?.toLong(), x.getString("ref"), x.getString("tap"), num("feel")?.toInt(),
         ) ?: return
         FlickLink.apply(ctx, pick, num("at")?.toLong())
-    }
-}
-
-/**
- * Flick's Note direction and the centre of its Now wheel (docs/FLICK.md): Flick, while in front, opens
- * this with action [FlickLink.ACTION_NOTE] or [FlickLink.ACTION_PANEL]; it opens Now's note entry or the
- * full panel and closes. Only Flick, signed with its own key:
- * the calling package (or, on Android 14+, the launching one), else the referrer Android reports.
- */
-class FlickNoteActivity : Activity() {
-    override fun onCreate(savedInstanceState: Bundle?) {
-        super.onCreate(savedInstanceState)
-        val caller = callingPackage
-            ?: (if (Build.VERSION.SDK_INT >= 34) launchedFromPackage else null)
-            ?: referrer?.takeIf { it.scheme == "android-app" }?.host
-        val screen = when (intent?.action) {
-            FlickLink.ACTION_NOTE -> QuickNoteActivity::class.java
-            FlickLink.ACTION_PANEL -> PanelActivity::class.java
-            else -> null
-        }
-        if (screen != null && FlickLink.isFlick(this, caller)) {
-            try {
-                startActivity(Intent(this, screen))
-            } catch (e: Exception) {
-                // Nothing opened; the widget's note button still does.
-            }
-        }
-        finish()
     }
 }
