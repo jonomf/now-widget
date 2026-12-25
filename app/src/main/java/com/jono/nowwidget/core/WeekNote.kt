@@ -84,6 +84,9 @@ object WeekNote {
         section(out, "categories", list(w.categories, false))
         section(out, "people", list(byTime(spans.flatMap { s -> s.people.distinct().map { it to (s.to - s.from) } }), true))
         section(out, "places", list(byTime(spans.flatMap { s -> s.places.distinct().map { it to (s.to - s.from) } }), true))
+        section(out, "plans", PlanDay.weekLines(w.days.map { d ->
+            Triple(LocalDate.of(d.data.year, d.data.month, d.data.day).dayOfWeek.getDisplayName(TextStyle.SHORT, Locale.US), d.note, d.data.plans)
+        }))
         section(out, "feelings", w.days.mapNotNull { d -> feelings(d.data)?.let { ObsidianDay.link(d.note) + ": " + it } })
         return out.joinToString("\n") + "\n"
     }

@@ -79,6 +79,8 @@ data class DayData(
     val tallies: String? = null,
     /** The activity categories' time that day ("Exercise 1h 20m · Commute 45m", see [Categories.line]); null when none. */
     val categories: String? = null,
+    /** The plans that ran that day, planned against actual (see [PlanDay]); empty when none. */
+    val plans: List<PlanDay.PlanWent> = emptyList(),
 )
 
 /**
@@ -98,7 +100,7 @@ object ObsidianDay {
     fun fileName(year: Int, month: Int, day: Int): String = key(year, month, day) + " (now).md"
 
     /** Anything to say about this day at all. */
-    fun hasContent(d: DayData): Boolean = d.spans.isNotEmpty() || d.moments.any { momentText(it) != null }
+    fun hasContent(d: DayData): Boolean = d.spans.isNotEmpty() || d.moments.any { momentText(it) != null } || d.plans.isNotEmpty()
 
     /** Nothing but Daylio-imported check-ins: the day is only written when that's asked for. */
     fun onlyImported(d: DayData): Boolean = d.spans.isEmpty() && d.moments.isNotEmpty() && d.moments.all { it.imported }
@@ -267,7 +269,11 @@ object ObsidianDay {
     fun render(d: DayData): String {
         val out = ArrayList<String>()
         out.add(FIRST_LINE)
-        if (d.spans.isEmpty() && d.moments.none { momentText(it) != null }) return out.joinToString("\n") + "\n"
+        if (d.spans.isEmpty() && d.moments.none { momentText(it) != null }) {
+            // A plan's steps with nothing logged (all unmarked, say) still show, so they aren't lost.
+            out.addAll(PlanDay.section(d.plans, d.tz))
+            return out.joinToString("\n") + "\n"
+        }
 
         val (head, headContext) = header(d)
         if (head.isNotEmpty()) out.add(head)
@@ -320,6 +326,9 @@ object ObsidianDay {
             }
         }
         items.sortedWith(compareBy<Item>({ it.time }, { it.order })).forEach { out.addAll(it.lines) }
+
+        // Each plan that ran, planned against actual; unmarked steps say so, never assumed done.
+        out.addAll(PlanDay.section(d.plans, d.tz))
 
         val totals = LinkedHashMap<String, Long>()
         // Each group once per span, even when two of its activities are on it.

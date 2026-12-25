@@ -76,6 +76,14 @@
             android:exported="false"
             android:taskAffinity=""
             android:theme="@style/Panel" />
+        <!-- Closing the day: mark the day's unmarked plan steps (done / skipped), then Write. From the writing reminder. -->
+        <activity
+            android:name=".StepsActivity"
+            android:configChanges="orientation|screenSize|screenLayout|keyboardHidden"
+            android:excludeFromRecents="true"
+            android:exported="false"
+            android:taskAffinity=""
+            android:theme="@style/Panel" />
         <!-- The evening recap: fill in the day's gaps. Opened from the reminder, the app and the panel. -->
         <activity android:name=".RecapActivity" android:exported="false" />
         <activity android:name=".ManageActivity" android:exported="false" />

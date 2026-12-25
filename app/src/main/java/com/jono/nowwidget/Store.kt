@@ -26,6 +26,7 @@ import com.jono.nowwidget.core.FreeWrite
 import com.jono.nowwidget.core.IDLE
 import com.jono.nowwidget.core.KeywordRule
 import com.jono.nowwidget.core.Plan
+import com.jono.nowwidget.core.PlanDay
 import com.jono.nowwidget.core.PlanSteps
 import com.jono.nowwidget.core.PlannedNudge
 import com.jono.nowwidget.core.DirtyDays
@@ -766,9 +767,13 @@ object Store {
     // --- Backplan plans (the rules are in core/PlanSteps.kt; the records in hub/PROTOCOL.md) ---
 
     /** Active plans with a deadline after [after] (see [PlanSteps.STALE_MS]). */
-    fun plans(ctx: Context, after: Long): List<Plan> {
+    fun plans(ctx: Context, after: Long): List<Plan> = readPlans(ctx, StoreSql.PLANS_ACTIVE, after)
+
+    fun livePlans(ctx: Context, now: Long): List<Plan> = plans(ctx, now - PlanSteps.STALE_MS)
+
+    private fun readPlans(ctx: Context, sql: String, after: Long): List<Plan> {
         val out = ArrayList<Plan>()
-        db(ctx).rawQuery(StoreSql.PLANS_ACTIVE, args(after)).use { c ->
+        db(ctx).rawQuery(sql, args(after)).use { c ->
             while (c.moveToNext()) {
                 @Suppress("UNCHECKED_CAST") val r = try {
                     Json.parse(c.getString(0)) as? Map<String, Any?>
@@ -781,7 +786,35 @@ object Store {
         return out
     }
 
-    fun livePlans(ctx: Context, now: Long): List<Plan> = plans(ctx, now - PlanSteps.STALE_MS)
+    /**
+     * Closing the day: the plans that ran on the diary day [dayStart, dayEnd), planned against actual
+     * ([PlanDay]). Closed plans too (that day still happened); a deleted one is gone.
+     */
+    fun planDay(ctx: Context, dayStart: Long, dayEnd: Long, now: Long): List<PlanDay.PlanWent> {
+        val plans = readPlans(ctx, StoreSql.PLANS_SINCE, dayStart)
+        if (plans.isEmpty()) return emptyList()
+        val earliest = HashMap<String, Long>()
+        db(ctx).rawQuery(StoreSql.STEP_ENTRY_STARTS, null).use { c -> while (c.moveToNext()) earliest[c.getString(0)] = c.getLong(1) }
+        val d = db(ctx)
+        fun entryStart(st: StepState): Long? =
+            st.entryId?.let { id -> d.rawQuery(StoreSql.ENTRY_START, args(id)).use { c -> if (c.moveToFirst()) c.getLong(0) else null } } ?: earliest[st.ref]
+        return PlanDay.ofDay(plans, stepStates(ctx), ::entryStart, latest(ctx), dayStart, dayEnd, now)
+    }
+
+    /**
+     * A step's progress or a plan's times changed: the (now) notes of the days its steps are planned on
+     * are written again (here, or by the PC). [refs]: step refs; [planIds]: every step of those plans.
+     */
+    private fun planDaysChanged(ctx: Context, refs: Collection<String>, planIds: Collection<String> = emptyList(), extra: List<Plan> = emptyList()) {
+        if (refs.isEmpty() && planIds.isEmpty()) return
+        val days = (readPlans(ctx, StoreSql.PLANS_SINCE, 0L) + extra).flatMap { p ->
+            p.steps.filter { p.id in planIds || PlanSteps.ref(p.id, it.key) in refs }.map { DiaryDay.start(it.start) }
+        }.distinct()
+        if (days.isEmpty()) return
+        markDaysDirty(ctx, OBSIDIAN, days)
+        markDaysDirty(ctx, HUB_NOTE, days)
+        ObsidianExport.changed(ctx)
+    }
 
     /** When a plan last came in from the hub; 0 for never. */
     fun planLastReceived(ctx: Context): Long =
@@ -814,6 +847,7 @@ object Store {
                 }
             }
         }
+        planDaysChanged(ctx, steps.map { it.ref })
         HubSync.changed(ctx)
     }
 
@@ -975,6 +1009,8 @@ object Store {
 
     /** A plan as it came in; [plan] null for a deleted (or unreadable) one, which is only remembered. */
     fun hubPutPlan(ctx: Context, gid: String, rec: Map<String, Any?>, plan: Plan?, v: Long, dev: String) {
+        // The days of its steps before and after: a re-timed or deleted plan changes those notes.
+        HubRecords.planOf(gid)?.let { id -> planDaysChanged(ctx, emptyList(), listOf(id), listOfNotNull(plan)) }
         val json = if (plan == null) "" else HubJson.write(rec.filterKeys { it != "seq" })
         db(ctx).execSQL(StoreSql.PLAN_PUT, arrayOf<Any>(gid, json, if (plan?.active == true) 1 else 0, plan?.deadline ?: 0L, v, dev, System.currentTimeMillis()))
     }
@@ -984,6 +1020,7 @@ object Store {
             st.bindAll(HubRecords.stepId(s.plan, s.step), s.plan, s.step, s.status, s.started, s.ended, s.entryId, s.entryGid, v, dev)
             st.executeInsert()
         }
+        planDaysChanged(ctx, listOf(s.ref))
     }
 
     /** A change of ours waits while version [v] came in: it goes out past that one. */

@@ -902,6 +902,14 @@ def test_plans_and_steps():
     check(one(db, SQL['PLAN_LAST']) == 50, 'when the last plan came in')
     db.execute(SQL['PLAN_PUT'], ('backplan:p:x', '', 0, 0, 4, 'bp-abc123', 60))
     check(len(db.execute(SQL['PLANS_ACTIVE'], (100,)).fetchall()) == 1, 'a deleted plan is gone, its version kept')
+    check([r[0] for r in db.execute(SQL['PLANS_SINCE'], (100,))] == ['{"y":1}', '{"z":1}'], 'closing the day: closed plans too, never a deleted one')
+    check([r[0] for r in db.execute(SQL['PLANS_SINCE'], (900,))] == [], 'none with an earlier deadline')
+    for start, plan in ((50, 'y/a'), (40, 'y/a'), (60, 'y/b'), (10, None)):
+        db.execute("INSERT INTO entry (activity_id, start_ms, plan) VALUES (1, ?, ?)", (start, plan))
+    check(sorted(db.execute(SQL['STEP_ENTRY_STARTS']).fetchall()) == [('y/a', 40), ('y/b', 60)], 'each step\'s earliest entry')
+    eid = one(db, "SELECT id FROM entry WHERE start_ms = 60")
+    check(one(db, SQL['ENTRY_START'], (eid,)) == 60, 'one entry\'s start')
+    db.execute("DELETE FROM entry")
 
     g = 'backplan:s:y/a'
     db.execute(SQL['STEP_ADD'], (g, 'y', 'a'))
@@ -994,7 +1002,7 @@ def main():
     print(f'{len(failures)} failures' if failures else
           f'PASS: {len(SQL)} statements from StoreSql.kt; deleting an entry never deletes a moment (reattached by time on every path); a note keeps an entry from a nevermind undo; sticky context; check-in flow defaults and uses; free-written titles; mention index; link merge; extra activities; activity categories; '
           'import dedupe (re-import, same-minute notes, native feelings); rollback on failure; '
-          'export dirty days, change counters and hashes; change reach; calendar and Toggl records by day; areas; vault cache; alias binding and rename; v2 links stay chips; tracker readings (range, running entry, idle, edits, hub keeps readings); hub moods and feeling words (level order, edits, fill-in); hub restore rows and next ids; Backplan plans and steps (a followed step goes back out)')
+          'export dirty days, change counters and hashes; change reach; calendar and Toggl records by day; areas; vault cache; alias binding and rename; v2 links stay chips; tracker readings (range, running entry, idle, edits, hub keeps readings); hub moods and feeling words (level order, edits, fill-in); hub restore rows and next ids; Backplan plans and steps (a followed step goes back out; closing the day\'s plans and entry starts)')
     sys.exit(1 if failures else 0)
 
 

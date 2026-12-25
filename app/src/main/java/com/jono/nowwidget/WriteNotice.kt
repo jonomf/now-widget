@@ -14,6 +14,7 @@ import com.jono.nowwidget.core.DayRecap
 import com.jono.nowwidget.core.DiaryDay
 import com.jono.nowwidget.core.LinkKind
 import com.jono.nowwidget.core.ObsidianDay
+import com.jono.nowwidget.core.PlanDay
 import com.jono.nowwidget.core.Recap
 import com.jono.nowwidget.core.WeekNote
 import com.jono.nowwidget.core.WriteReminder
@@ -22,7 +23,7 @@ import com.jono.nowwidget.core.WriteReminder.Item
 /**
  * The writing reminders: "Write about today" every evening, "Write about your week" on Sunday after
  * dinner, on one gentle channel. When they come is decided in core/WriteReminder.kt; this shows
- * them and sets the next look. The words are counts at most ("2 gaps to fill first"), never what,
+ * them and sets the next look. The words are counts at most ("2 steps unmarked · 2 gaps to fill first"), never what,
  * where, who or a feeling, so they're fine on the lock screen.
  */
 object WriteNotice {
@@ -149,9 +150,18 @@ object WriteNotice {
         ensureChannel(nm)
         val now = System.currentTimeMillis()
         val day = items.firstOrNull { it.what == WriteReminder.DAY }
-        val hint = if (day != null && Prefs.gapHints(ctx)) dayStart(day.key)?.let { WriteReminder.hint(recap(ctx, it, now)) } ?: "" else ""
-        // With gaps to fill, a tap on the notification itself opens the recap (which has Write too).
-        val open = if (hint.isNotEmpty() && day != null) recapIntent(ctx, day) else writeIntent(ctx, items.first())
+        val start = day?.let { dayStart(it.key) }
+        // Closing the day: plan steps that still need a Done or a Skip (a count only).
+        val steps = if (start == null) 0 else unmarkedSteps(ctx, start, now)
+        val recap = if (start != null && Prefs.gapHints(ctx)) recap(ctx, start, now) else null
+        val gaps = recap != null && WriteReminder.hint(recap).isNotEmpty()
+        val hint = WriteReminder.hint(recap, steps)
+        // Steps to mark first open their small screen (which has Write too); gaps to fill, the recap.
+        val open = when {
+            steps > 0 && start != null -> stepsIntent(ctx, start)
+            gaps && day != null -> recapIntent(ctx, day)
+            else -> writeIntent(ctx, items.first())
+        }
         if (alert) nm.cancel(ID)
         val b = Notification.Builder(ctx, CHANNEL)
             .setSmallIcon(R.drawable.ic_stat)
@@ -166,7 +176,12 @@ object WriteNotice {
             .setTimeoutAfter(maxOf(MIN_SHOWN_MS, DiaryDay.add(DiaryDay.start(now), 1) - now))
         if (hint.isNotEmpty()) b.setContentText(hint)
         fun action(label: String, pi: PendingIntent) = b.addAction(Notification.Action.Builder(null, label, pi).build())
-        if (items.size == 1) {
+        if (items.size == 1 && steps > 0 && start != null) {
+            // Android shows three: marking first, Write, Later. Swiping it away is Skip.
+            action(if (steps == 1) "Mark step" else "Mark steps", stepsIntent(ctx, start))
+            action("Write", writeIntent(ctx, items[0]))
+            action("Later", broadcast(ctx, WriteReceiver.LATER))
+        } else if (items.size == 1) {
             action("Write", writeIntent(ctx, items[0]))
             action("Later", broadcast(ctx, WriteReceiver.LATER))
             action("Skip", broadcast(ctx, WriteReceiver.SKIP))
@@ -177,6 +192,17 @@ object WriteNotice {
         }
         nm.notify(ID, b.build())
     }
+
+    /** How many of the day's plan steps still need a mark ([PlanDay.unmarked]); 0 if that can't be read. */
+    private fun unmarkedSteps(ctx: Context, dayStart: Long, now: Long): Int = try {
+        PlanDay.unmarked(Store.planDay(ctx, dayStart, DiaryDay.add(dayStart, 1), now)).size
+    } catch (e: Exception) {
+        0
+    }
+
+    private fun stepsIntent(ctx: Context, dayStart: Long): PendingIntent = PendingIntent.getActivity(
+        ctx, 18, StepsActivity.intent(ctx, dayStart), PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+    )
 
     private fun dayStart(key: String): Long? = ObsidianExport.parseKey(key)?.let { (y, m, d) -> DiaryDay.startOf(y, m, d) }
 
