@@ -38,7 +38,8 @@ never waits for Now when it opens. Flick can also ask for a fresh copy: explicit
       "groups": [                   // 5 at most, in Now's order: Flick lays them clockwise after Up
         {"name": "Body", "acts": [{"id": 3, "name": "Eat", "emoji": "🍽"}, ...]}, ...
       ],
-      "spare": ["NOTHING", "NOTE"]  // the two remaining directions
+      "spare": ["NOTHING", "NOTE"],  // the two remaining directions
+      "mood": {"face": 4, "name": "good", "at": <ms>} | null   // last feeling in the past day: 1 frown to 5 smile
     }
 
 ## Now → Flick: open the ring

@@ -1,0 +1,59 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- "Show as a Flick ring": what's on; the whole widget opens the ring in Flick. -->
+<FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent">
+
+<LinearLayout
+    android:id="@+id/flick_open"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:background="@drawable/widget_bg"
+    android:gravity="center"
+    android:orientation="vertical"
+    android:padding="6dp">
+
+    <TextView
+        android:id="@+id/flick_emoji"
+        android:layout_width="wrap_content"
+        android:layout_height="0dp"
+        android:layout_weight="1"
+        android:autoSizeMaxTextSize="64sp"
+        android:autoSizeMinTextSize="14sp"
+        android:autoSizeTextType="uniform"
+        android:gravity="center"
+        android:minWidth="60dp"
+        android:textColor="@color/widget_text" />
+
+    <TextView
+        android:id="@+id/flick_name"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:ellipsize="end"
+        android:gravity="center"
+        android:singleLine="true"
+        android:textColor="@color/widget_text"
+        android:textSize="13sp" />
+
+    <Chronometer
+        android:id="@+id/flick_clock"
+        style="@style/Elapsed" />
+
+    <TextView
+        android:id="@+id/flick_step"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:ellipsize="end"
+        android:gravity="center"
+        android:singleLine="true"
+        android:textColor="@color/widget_text"
+        android:textSize="11sp"
+        android:visibility="gone" />
+</LinearLayout>
+
+    <ImageView
+        android:id="@+id/update_symbol"
+        style="@style/UpdateSymbol"
+        android:layout_gravity="top|start"
+        android:layout_margin="6dp" />
+</FrameLayout>

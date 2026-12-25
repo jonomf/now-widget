@@ -125,4 +125,16 @@ class FlickRingTest {
         assertEquals(1_000_000L, FlickRing.feltAt(1L, 1_000_000L))
         assertEquals(1000L, FlickRing.feltAt(null, 1000L))
     }
+
+    @Test fun lastFeelingAsAFace() {
+        val moods = listOf(Mood(1, "rad", 1, "", 0, false), Mood(4, "bad", 4, "", 3, false))
+        fun m(id: Long, ts: Long, mood: Long?, kind: String = MomentKind.FEELING) = Moment(id, ts, kind, "", "", mood, null)
+        val felt = FlickRing.lastFelt(listOf(m(1, 10, 4), m(2, 30, 1), m(3, 40, null), m(4, 50, 4, MomentKind.NOTE)), moods)!!
+        assertEquals(30L, felt.at)
+        @Suppress("UNCHECKED_CAST") val sent = FlickRing.build(1L, null, null, false, acts, "x", felt)["mood"] as Map<String, Any?>
+        assertEquals("best mood, biggest smile", 5, sent["face"])
+        assertEquals(2, FlickRing.face(4))
+        assertNull(FlickRing.lastFelt(emptyList(), moods))
+        assertNull(FlickRing.build(1L, null, null, false, acts, "x")["mood"])
+    }
 }

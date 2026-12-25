@@ -16,6 +16,17 @@ object FlickRing {
     /** What's on: the entry and its activity. [title] the entry's own words, if any. */
     data class On(val act: Act, val title: String?, val since: Long, val forStep: Boolean)
 
+    /** The last feeling noted, for Flick's feeling zone. */
+    data class Felt(val mood: Mood, val at: Long)
+
+    /** Flick's face (1 frown to 5 smile) for a mood of [level] (1 best to 5 worst). */
+    fun face(level: Int): Int = (6 - level).coerceIn(1, 5)
+
+    /** The newest feeling with a mood among [moments]. */
+    fun lastFelt(moments: List<Moment>, moods: List<Mood>): Felt? =
+        moments.filter { it.kind == MomentKind.FEELING && it.moodId != null }.maxByOrNull { it.ts }
+            ?.let { m -> moods.firstOrNull { it.id == m.moodId }?.let { Felt(it, m.ts) } }
+
     /**
      * Groups for the ring: the activities with a button, in Now's order (position), grouped by their
      * group in the order each first comes; at most [MAX_GROUPS], the rest merged into the last (then
@@ -65,7 +76,7 @@ object FlickRing {
     }
 
     /** The ring as a map ([HubJson.write] makes it the JSON). */
-    fun build(at: Long, on: On?, offer: PlanSteps.Offer?, lock: Boolean, acts: List<Act>, hidden: String): Map<String, Any?> = mapOf(
+    fun build(at: Long, on: On?, offer: PlanSteps.Offer?, lock: Boolean, acts: List<Act>, hidden: String, felt: Felt? = null): Map<String, Any?> = mapOf(
         "v" to VERSION,
         "at" to at,
         "on" to on?.let {
@@ -82,6 +93,7 @@ object FlickRing {
             mapOf("name" to name, "acts" to list.map { mapOf("id" to it.id, "name" to it.name, "emoji" to it.emoji) })
         },
         "spare" to SPARE,
+        "mood" to felt?.let { mapOf("face" to face(it.mood.level), "name" to it.mood.name, "at" to it.at) },
     )
 
     fun json(ring: Map<String, Any?>): String = HubJson.write(ring)

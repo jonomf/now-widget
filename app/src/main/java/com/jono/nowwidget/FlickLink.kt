@@ -63,7 +63,9 @@ object FlickLink {
     /** The ring as the widget [s] shows things now. */
     fun ring(ctx: Context, s: Snapshot): Map<String, Any?> {
         val on = s.cur?.let { c -> s.act?.let { FlickRing.On(it, c.title, c.start, forStep = c.plan != null) } }
-        return FlickRing.build(s.now, on, s.plan, Prefs.planTitlesOnLock(ctx), s.buttons, PLANNED_STEP)
+        // The last feeling, if it's from the last day.
+        val felt = FlickRing.lastFelt(Store.moments(ctx, s.now - 24 * 3600_000L, s.now + 1), Store.allMoods(ctx))
+        return FlickRing.build(s.now, on, s.plan, Prefs.planTitlesOnLock(ctx), s.buttons, PLANNED_STEP, felt)
     }
 
     /** Sends the ring to Flick when it changed ([force]: whatever it is, as an answer). Never throws. */

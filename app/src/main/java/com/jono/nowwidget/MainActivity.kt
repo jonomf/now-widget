@@ -176,6 +176,11 @@ class MainActivity : Activity() {
         col.addView(flowToggle("Keep last place and people if I skip", "flow_keep", flow.keepDefaults))
         col.addView(note("On: a new activity starts with your last place and the people you were with, until you change them. Off: they're only suggested, and saved when you tap Next."))
 
+        // --- Flick ---
+        col.addView(heading("Flick"))
+        col.addView(toggle("Show the widget as a Flick ring", Prefs.flickRing(this)) { on -> Prefs.setFlickRing(this, on) })
+        col.addView(note("The widget is then just what you're doing and for how long; tap it and flick to change it. Needs Flick (without it the buttons stay). Flick's zones widget has this ring either way."))
+
         // --- Lock screen ---
         col.addView(heading("Lock screen"))
         col.addView(toggle(

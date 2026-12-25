@@ -3021,6 +3021,10 @@ object Prefs {
     fun planTitlesOnLock(ctx: Context): Boolean = p(ctx).getBoolean("plan_titles_lock", false)
     fun setPlanTitlesOnLock(ctx: Context, on: Boolean) = p(ctx).edit().putBoolean("plan_titles_lock", on).apply()
 
+    /** The widget is just what's on, and opens the ring in Flick. */
+    fun flickRing(ctx: Context): Boolean = p(ctx).getBoolean("flick_ring", false)
+    fun setFlickRing(ctx: Context, on: Boolean) = p(ctx).edit().putBoolean("flick_ring", on).apply()
+
     fun lockNotification(ctx: Context): Boolean = p(ctx).getBoolean("notif", true)
     fun setLockNotification(ctx: Context, on: Boolean) = p(ctx).edit().putBoolean("notif", on).apply()
 

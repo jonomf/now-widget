@@ -13,6 +13,7 @@ for f in glob.glob(root+'/res/**/*.xml',recursive=True)+[root+'/AndroidManifest.
             i=e.get(A+'id')
             if i: ids[n].add(i.split('/')[1])
 need={
+ 'widget_flick':'flick_open flick_emoji flick_name flick_clock flick_step update_symbol',
  'widget_tile':'root head cur_emoji cur_name cur_elapsed btn_note update_symbol flow_hit flow_hit_area flow_chip',
  'widget_strip':'root head cur_emoji cur_name cur_elapsed cur_since slots btn_note update_symbol flow_controls flow_top flow_bottom1 flow_bottom2 quick btn_quick_note btn_plus',
  'widget_block':'root head cur_emoji cur_name cur_elapsed cur_since bar people_inline people_row places_row context_row grid breakdown btn_note update_symbol started_box plan_box',

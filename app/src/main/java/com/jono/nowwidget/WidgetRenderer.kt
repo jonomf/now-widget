@@ -322,7 +322,32 @@ object WidgetRenderer {
         }
     }
 
+    /** "Show as a Flick ring": what's on, at any size; the whole widget opens the ring. */
+    private fun buildFlick(ctx: Context, s: Snapshot, wheel: PendingIntent): RemoteViews {
+        val rv = RemoteViews(ctx.packageName, R.layout.widget_flick)
+        val on = s.cur != null
+        rv.setTextViewText(R.id.flick_emoji, if (on) s.act?.emoji?.ifBlank { null } ?: s.name.take(1) else "○")
+        rv.setTextViewText(R.id.flick_name, s.name)
+        val since = s.cur?.start ?: s.idleSince
+        rv.setViewVisibility(R.id.flick_clock, if (since != null) View.VISIBLE else View.GONE)
+        if (since != null) rv.setChronometer(R.id.flick_clock, SystemClock.elapsedRealtime() - (s.now - since), null, true)
+        val step = s.plan?.takeIf { it.phase != PlanSteps.Phase.DOING }
+        rv.setViewVisibility(R.id.flick_step, if (step != null) View.VISIBLE else View.GONE)
+        rv.setTextViewText(R.id.flick_step, step?.let { "▸ " + it.title } ?: "")
+        rv.setOnClickPendingIntent(R.id.flick_open, wheel)
+        val updater = if (UpdateStatus.available(ctx)) UpdateStatus.updaterIntent(ctx) else null
+        rv.setViewVisibility(R.id.update_symbol, if (updater != null) View.VISIBLE else View.GONE)
+        if (updater != null) {
+            rv.setOnClickPendingIntent(
+                R.id.update_symbol,
+                PendingIntent.getActivity(ctx, 17, updater, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE),
+            )
+        }
+        return rv
+    }
+
     private fun build(ctx: Context, s: Snapshot): RemoteViews {
+        if (Prefs.flickRing(ctx)) FlickLink.wheel(ctx)?.let { return buildFlick(ctx, s, it) }
         val bar = barBitmap(s)
         return RemoteViews(Kind.values().associate { it.size to fill(ctx, it, s, bar) })
     }
