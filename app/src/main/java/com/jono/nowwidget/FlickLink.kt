@@ -175,7 +175,7 @@ class FlickNoteActivity : Activity() {
         }
         if (screen != null && FlickLink.isFlick(this, caller)) {
             try {
-                startActivity(Intent(this, screen).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                startActivity(Intent(this, screen))
             } catch (e: Exception) {
                 // Nothing opened; the widget's note button still does.
             }
