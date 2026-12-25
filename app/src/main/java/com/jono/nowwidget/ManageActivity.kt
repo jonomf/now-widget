@@ -145,7 +145,7 @@ class ManageActivity : Activity() {
             MODE_TRACKERS -> {
                 hint.text = "Things to log now and then, from the Track section of the expand panel. Bed and Woke fill in your sleep when you forgot to tap 😴 Sleep; Exercise adds to 🏃 Move. Your order is the panel's."
                 addButton.text = "Add tracker"
-                val items = Store.allTrackers(this).filter { !it.archived }
+                val items = Store.allTrackers(this).filter { !it.archived && it.preset != TrackerPreset.CONTACT }
                 val ids = items.map { it.id }
                 items.forEachIndexed { i, t ->
                     val sub = listOfNotNull(

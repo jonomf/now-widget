@@ -31,13 +31,21 @@ Fields by kind (ids of other records are global ids; the "doing nothing" activit
   Parents can have parents; a loop is never allowed (a device refuses a choice that would make one).
   A category's time is the union of the time of every entry with an activity that is it or counts
   toward it (primary or extras), so overlaps never count twice; idle never counts.
-- `link`: `title kind emoji pos pinned archived` (`kind`: `person place context other`)
+- `link`: `title kind emoji pos pinned archived` (`kind`: `person place context other`), plus `garden` only
+  for a person ever added to the people garden (docs/GARDEN.md): `{on, since, text, hang, rest, plan}`:
+  `on` (false: taken out, rhythms kept), `since` (ms, when added), `text` and `hang` (rhythms in days),
+  `rest` ([[from, to or null]] in ms), `plan` (ms of a planned hang, or null). No `garden` key means none,
+  so every other link has exactly the record and hash it had before. A device that rebuilds a link
+  without the key leaves the phone's garden as it is (the phone sends its version back). Garden
+  contact (texts, calls, hangs) is tracker readings of the tracker with preset `contact` (a pick:
+  `💬 Texted`, `📞 Called`, `🤝 Hung out`), each with one ref `["link", <person id>]`.
 - `mood`: `name level emoji pos archived` (level 1 best … 5 worst, as in Daylio)
 - `tag`: `name emoji pos archived` (feeling words)
 - `tracker`: `name emoji kind options unit pos archived preset`. `kind` `toggle`/`pick`/`number`/`text`/`time`;
   `options` a pick's choices, one per line (`\n`); `unit` a number's unit, or a pick's optional amount unit
   (`min`); `preset` `sleep-bed`, `sleep-woke`, `exercise`, `water`, `caffeine`, `meds`, `weight` or null
-  (the built-in ones, found by this, not by name)
+  (the built-in ones, found by this, not by name), or `contact` (the people garden's texts, calls and hangs;
+  made by the phone when first needed, hidden from the lists of trackers to log)
 - `entry`: `act start links ctx title extras`. An entry runs until the next one starts.
   `start` ms; `links` [ids]; `ctx` id or null; `title` free-written words or null; `extras` [act ids]
 - `moment`: `ts kind title text mood entry tags refs src`. `kind` `note`/`feeling`/`tracker`; `mood`, `entry`

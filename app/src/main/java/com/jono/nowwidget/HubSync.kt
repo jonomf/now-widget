@@ -351,7 +351,7 @@ object HubSync {
         val parents = Store.actParents(ctx)
         acts.forEach { a -> ids.gid(HubRecords.ACT, a.id).let { consider(HubRecords.ACT, a.id, "", it, actRec(ids, it, a, parents)) } }
         val links = Store.allLinks(ctx)
-        links.filter { it.chip }.forEach { l -> ids.gid(HubRecords.LINK, l.id).let { consider(HubRecords.LINK, l.id, "", it, HubRecords.link(it, l)) } }
+        links.filter { it.chip || it.garden != null }.forEach { l -> ids.gid(HubRecords.LINK, l.id).let { consider(HubRecords.LINK, l.id, "", it, HubRecords.link(it, l)) } }
         val moods = Store.allMoods(ctx)
         moods.forEach { m -> ids.gid(HubRecords.MOOD, m.id).let { consider(HubRecords.MOOD, m.id, "", it, HubRecords.mood(it, m)) } }
         val tags = Store.allTags(ctx)

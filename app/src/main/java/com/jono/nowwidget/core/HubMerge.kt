@@ -88,6 +88,9 @@ object HubMerge {
                 inVault = have?.inVault ?: false,
                 fromVault = have?.fromVault ?: false,
                 uses = have?.uses ?: 0,
+                // A record without the key (a device that doesn't know the garden rebuilt it) keeps the phone's;
+                // the phone's version then goes back out.
+                garden = if (r.containsKey("garden")) Garden.parse(r["garden"]) ?: have?.garden else have?.garden,
             ),
             kept,
         )

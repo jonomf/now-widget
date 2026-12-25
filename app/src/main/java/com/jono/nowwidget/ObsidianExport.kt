@@ -20,6 +20,8 @@ import com.jono.nowwidget.core.DayAct
 import com.jono.nowwidget.core.DaySpan
 import com.jono.nowwidget.core.Together
 import com.jono.nowwidget.core.Trackers
+import com.jono.nowwidget.core.TrackerPreset
+import com.jono.nowwidget.core.Garden
 import com.jono.nowwidget.core.DiaryDay
 import com.jono.nowwidget.core.LinkKind
 import com.jono.nowwidget.core.ObsidianDay
@@ -288,6 +290,9 @@ object ObsidianExport {
         // past 4am may have a later note on the next day; only entries with a note today are looked at.
         val mains: Set<Long> = moments.filter { EntryNote.isPlain(it) && it.id !in imported }.mapNotNull { it.entryId }.toSet()
             .mapNotNull { Store.mainNote(ctx, it)?.id }.toSet()
+        // The garden's contact readings name their person: "💬 Texted [[Sam]]".
+        val contactTracker = lk.trackers.values.firstOrNull { it.preset == TrackerPreset.CONTACT }?.id
+        val contactWho = if (contactTracker == null) emptyMap() else Store.contactPeople(ctx, moments.filter { it.trackerId == contactTracker }.map { it.id })
         val dayMoments = moments.map { mo ->
             val mood = mo.moodId?.let { lk.moods[it] }
             DayMoment(
@@ -301,7 +306,13 @@ object ObsidianExport {
                 title = mo.title,
                 text = mo.text,
                 imported = mo.id in imported,
-                tracker = if (mo.isReading) Trackers.label(mo.trackerId?.let { lk.trackers[it] }, mo.value, mo.amount) else "",
+                tracker = when {
+                    !mo.isReading -> ""
+                    mo.trackerId == contactTracker -> Garden.noteLine(
+                        mo.value, (contactWho[mo.id] ?: emptyList()).mapNotNull { lk.links[it]?.title }.map { ObsidianDay.link(it, lk.notes[it]) },
+                    )
+                    else -> Trackers.label(mo.trackerId?.let { lk.trackers[it] }, mo.value, mo.amount)
+                },
                 main = mo.id in mains,
             )
         }

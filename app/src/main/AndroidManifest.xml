@@ -60,6 +60,14 @@
         </activity>
 
         <activity android:name=".TimelineActivity" android:exported="false" />
+        <!-- The people garden, full screen: opened from its widget (and Settings). -->
+        <activity
+            android:name=".GardenActivity"
+            android:exported="false"
+            android:label="@string/garden_widget_label"
+            android:launchMode="singleTask"
+            android:taskAffinity="com.jono.nowwidget.garden"
+            android:windowSoftInputMode="adjustResize" />
         <!-- Write: brings the day's (now) note up to date, then opens your own note in Obsidian. -->
         <activity
             android:name=".WriteActivity"
@@ -180,6 +188,19 @@
             <meta-data
                 android:name="android.appwidget.provider"
                 android:resource="@xml/widget_info" />
+        </receiver>
+
+        <!-- The people garden widget: a cell per person (core/Garden.kt). -->
+        <receiver
+            android:name=".GardenWidget"
+            android:exported="false"
+            android:label="@string/garden_widget_label">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/garden_widget_info" />
         </receiver>
 
         <receiver

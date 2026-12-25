@@ -116,6 +116,7 @@ class MainActivity : Activity() {
         col.addView(catStats)
         col.addView(button("Timeline and edits") { startActivity(Intent(this, TimelineActivity::class.java)) })
         col.addView(button("Recap: fill in today's gaps") { startActivity(Intent(this, RecapActivity::class.java)) })
+        col.addView(button("People garden") { startActivity(Intent(this, GardenActivity::class.java)) })
 
         // --- Customize ---
         col.addView(heading("Customize"))

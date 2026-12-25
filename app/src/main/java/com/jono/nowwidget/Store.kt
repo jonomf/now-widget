@@ -63,6 +63,7 @@ import com.jono.nowwidget.core.HubJson
 import com.jono.nowwidget.core.HubRecords
 import com.jono.nowwidget.core.Json
 import com.jono.nowwidget.core.SleepLine
+import com.jono.nowwidget.core.Garden
 import com.jono.nowwidget.core.Tracker
 import com.jono.nowwidget.core.TrackerKind
 import com.jono.nowwidget.core.TrackerPreset
@@ -394,6 +395,7 @@ object Store {
             while (c.moveToNext()) fromVault.add(c.getLong(0))
         }
         val out = ArrayList<Link>()
+        val garden = GardenPrefs.all(ctx)
         d.rawQuery("SELECT id, title, kind, emoji, pos, archived, pinned FROM link ORDER BY pos, id", null).use { c ->
             while (c.moveToNext()) {
                 val id = c.getLong(0)
@@ -401,7 +403,7 @@ object Store {
                     Link(
                         id, c.getString(1), c.getString(2), c.getString(3), c.getInt(4), c.getInt(5) != 0,
                         pinned = c.getInt(6) != 0, inVault = id in inVault, fromVault = id in fromVault,
-                        uses = uses[id] ?: 0,
+                        uses = uses[id] ?: 0, garden = garden[id],
                     )
                 )
             }
@@ -2014,6 +2016,65 @@ object Store {
         CalendarExport.changed(ctx)
         TogglExport.changed(ctx)
         HubSync.changed(ctx)
+        GardenWidget.refresh(ctx)
+    }
+
+    // --- The people garden's contact log (core/Garden.kt, GardenData) ---
+
+    /**
+     * The hidden Contact tracker whose readings are the garden's texts, calls and hangs (each points
+     * to its person with a moment ref). Made the first time it's needed, never seeded.
+     */
+    fun contactTracker(ctx: Context): Tracker {
+        allTrackers(ctx).firstOrNull { it.preset == TrackerPreset.CONTACT }?.let { return it }
+        val v = ContentValues().apply {
+            put("name", "Contact")
+            put("emoji", "🌱")
+            put("kind", TrackerKind.PICK)
+            put("options", Trackers.optionsText(Garden.OPTIONS))
+            put("unit", "")
+            put("pos", nextPos(ctx, "tracker"))
+            put("archived", 0)
+            put("preset", TrackerPreset.CONTACT)
+        }
+        db(ctx).insertOrThrow("tracker", null, v)
+        exportersChanged(ctx)
+        return allTrackers(ctx).first { it.preset == TrackerPreset.CONTACT }
+    }
+
+    /** Logs a text, call or hang with person [linkId] at [ts] (with an optional note). Returns the moment's id. */
+    fun addContact(ctx: Context, linkId: Long, kind: String, ts: Long, note: String = ""): Long {
+        val t = contactTracker(ctx)
+        val id = addReading(ctx, t, ts, Garden.valueOf(kind), null, note)
+        db(ctx).insertWithOnConflict("moment_ref", null, ContentValues().apply {
+            put("moment_id", id)
+            put("kind", "link")
+            put("ref_id", linkId)
+        }, SQLiteDatabase.CONFLICT_IGNORE)
+        dirtyReading(ctx, ts)
+        return id
+    }
+
+    /** Every contact reading with the person it's for: (time, value, link). Readings with no person are left out. */
+    fun contacts(ctx: Context): List<Triple<Long, String, Long>> {
+        val t = allTrackers(ctx).firstOrNull { it.preset == TrackerPreset.CONTACT } ?: return emptyList()
+        val out = ArrayList<Triple<Long, String, Long>>()
+        db(ctx).rawQuery(
+            "SELECT m.ts, m.value, r.ref_id FROM moment m JOIN moment_ref r ON r.moment_id = m.id WHERE m.kind = 'tracker' AND m.tracker_id = ? AND r.kind = 'link'",
+            args(t.id),
+        ).use { c -> while (c.moveToNext()) out.add(Triple(c.getLong(0), c.getString(1) ?: "", c.getLong(2))) }
+        return out
+    }
+
+    /** The people each contact reading of these moments is for, by moment (for the (now) note's line). */
+    fun contactPeople(ctx: Context, momentIds: Collection<Long>): Map<Long, List<Long>> {
+        if (momentIds.isEmpty()) return emptyMap()
+        val out = HashMap<Long, MutableList<Long>>()
+        val inList = momentIds.distinct().joinToString(",")
+        db(ctx).rawQuery("SELECT moment_id, ref_id FROM moment_ref WHERE kind = 'link' AND moment_id IN ($inList)", null).use { c ->
+            while (c.moveToNext()) out.getOrPut(c.getLong(0)) { ArrayList() }.add(c.getLong(1))
+        }
+        return out
     }
 
     /** A change to one moment touches the diary day it sits in. */
@@ -2818,7 +2879,8 @@ object Store {
             put("archived", if (l.archived) 1 else 0)
         }
         val old = id?.let { i -> db(ctx).rawQuery("SELECT title, kind, emoji FROM link WHERE id = ?", args(i)).use { c -> if (c.moveToFirst()) Triple(c.getString(0), c.getString(1), c.getString(2)) else null } }
-        if (id == null || old == null) return db(ctx).insertOrThrow("link", null, v).also { exportersChanged(ctx) }
+        if (id == null || old == null) return db(ctx).insertOrThrow("link", null, v).also { n -> l.garden?.let { GardenPrefs.set(ctx, n, it) }; exportersChanged(ctx) }
+        l.garden?.let { GardenPrefs.set(ctx, id, it) }
         db(ctx).update("link", v, "id=?", args(id))
         if (old != Triple(l.title, l.kind, l.emoji)) markWrittenDirty(ctx)
         return id

@@ -43,6 +43,8 @@ object TrackerPreset {
     const val MEDS = "meds"
     /** A number in lb; the day shows its last reading. */
     const val WEIGHT = "weight"
+    /** The people garden's texts, calls and hangs (core/Garden.kt): hidden from the Track section and Customize. */
+    const val CONTACT = "contact"
 }
 
 data class Tracker(
@@ -186,7 +188,7 @@ object Trackers {
     }
 
     /** The trackers the panel's Track section shows: not removed, in his order. */
-    fun shown(all: List<Tracker>): List<Tracker> = all.filter { !it.archived }.sortedWith(compareBy({ it.pos }, { it.id }))
+    fun shown(all: List<Tracker>): List<Tracker> = all.filter { !it.archived && it.preset != TrackerPreset.CONTACT }.sortedWith(compareBy({ it.pos }, { it.id }))
 
     /**
      * The panel's time choices for a time tracker: now, 15 and 30 minutes ago. "Set time…" picks a

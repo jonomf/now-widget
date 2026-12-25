@@ -32,6 +32,8 @@ data class Link(
     val fromVault: Boolean = false,
     /** How many entries use it, as a person, a place or a context. */
     val uses: Int = 0,
+    /** A person in the people garden (core/Garden.kt): their rhythms, rests and plans. Null: never added. */
+    val garden: GardenTend? = null,
 ) {
     /** Hand-made links are always chips; ones the vault scan made only once you pin or use them. */
     val chip: Boolean get() = !fromVault || pinned || uses > 0

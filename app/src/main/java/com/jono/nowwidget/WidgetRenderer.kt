@@ -215,6 +215,7 @@ object WidgetRenderer {
         FlickLink.push(ctx, s)
         listeners.forEach { it() }
         WriteNotice.logChanged(ctx)
+        GardenWidget.refresh(ctx)
     }
 
     fun snapshot(ctx: Context): Snapshot {

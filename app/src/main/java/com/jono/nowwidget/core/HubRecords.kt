@@ -86,10 +86,17 @@ object HubRecords {
         return if (p.isEmpty()) base else base + ("parents" to p)
     }
 
-    fun link(gid: String, l: Link): Map<String, Any?> = mapOf(
-        "k" to "link", "id" to gid, "title" to l.title, "kind" to l.kind, "emoji" to l.emoji,
-        "pos" to l.pos.toLong(), "pinned" to l.pinned, "archived" to l.archived,
-    )
+    /**
+     * A person, place or context. `garden` (the people garden, core/Garden.kt) is written only for a
+     * link that was ever added to it, so every other link has exactly the record (and hash) it had before.
+     */
+    fun link(gid: String, l: Link): Map<String, Any?> {
+        val base = mapOf(
+            "k" to "link", "id" to gid, "title" to l.title, "kind" to l.kind, "emoji" to l.emoji,
+            "pos" to l.pos.toLong(), "pinned" to l.pinned, "archived" to l.archived,
+        )
+        return if (l.garden == null) base else base + ("garden" to Garden.record(l.garden))
+    }
 
     fun mood(gid: String, m: Mood): Map<String, Any?> = mapOf(
         "k" to "mood", "id" to gid, "name" to m.name, "level" to m.level.toLong(), "emoji" to m.emoji,
