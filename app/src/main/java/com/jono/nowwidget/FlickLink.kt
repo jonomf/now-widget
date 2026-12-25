@@ -24,6 +24,8 @@ object FlickLink {
     const val ACTION_RING_REQUEST = "com.jono.nowwidget.action.RING_REQUEST"
     const val ACTION_DOING = "com.jono.nowwidget.action.DOING"
     const val ACTION_NOTE = "com.jono.nowwidget.action.NOTE"
+    /** The centre of Flick's Now wheel: the full panel. */
+    const val ACTION_PANEL = "com.jono.nowwidget.action.PANEL"
     /** Opens Flick's "what are you doing?" ring. */
     const val ACTION_WHEEL = "com.jono.flick.action.WHEEL"
     private const val WHEEL_ACTIVITY = "com.jono.flick.NowWheel"
@@ -155,8 +157,9 @@ class FlickDoingReceiver : BroadcastReceiver() {
 }
 
 /**
- * Flick's Note direction (docs/FLICK.md): Flick, while in front, opens this with action
- * [FlickLink.ACTION_NOTE]; it opens Now's note entry and closes. Only Flick, signed with its own key:
+ * Flick's Note direction and the centre of its Now wheel (docs/FLICK.md): Flick, while in front, opens
+ * this with action [FlickLink.ACTION_NOTE] or [FlickLink.ACTION_PANEL]; it opens Now's note entry or the
+ * full panel and closes. Only Flick, signed with its own key:
  * the calling package (or, on Android 14+, the launching one), else the referrer Android reports.
  */
 class FlickNoteActivity : Activity() {
@@ -165,9 +168,14 @@ class FlickNoteActivity : Activity() {
         val caller = callingPackage
             ?: (if (Build.VERSION.SDK_INT >= 34) launchedFromPackage else null)
             ?: referrer?.takeIf { it.scheme == "android-app" }?.host
-        if (intent?.action == FlickLink.ACTION_NOTE && FlickLink.isFlick(this, caller)) {
+        val screen = when (intent?.action) {
+            FlickLink.ACTION_NOTE -> QuickNoteActivity::class.java
+            FlickLink.ACTION_PANEL -> PanelActivity::class.java
+            else -> null
+        }
+        if (screen != null && FlickLink.isFlick(this, caller)) {
             try {
-                startActivity(Intent(this, QuickNoteActivity::class.java))
+                startActivity(Intent(this, screen).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
             } catch (e: Exception) {
                 // Nothing opened; the widget's note button still does.
             }

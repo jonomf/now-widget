@@ -160,6 +160,7 @@
             android:theme="@android:style/Theme.NoDisplay">
             <intent-filter>
                 <action android:name="com.jono.nowwidget.action.NOTE" />
+                <action android:name="com.jono.nowwidget.action.PANEL" />
                 <category android:name="android.intent.category.DEFAULT" />
             </intent-filter>
         </activity>

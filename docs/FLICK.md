@@ -67,3 +67,7 @@ NOTE isn't a broadcast (Android blocks a receiver from opening a screen): Flick,
 Now's exported activity with explicit action `com.jono.nowwidget.action.NOTE` (extra `at`), which opens
 Now's note entry and accepts only when the caller (referrer / calling package) is com.jono.flick with
 Flick's certificate.
+
+## The full panel
+
+The centre of Flick's Now wheel opens `com.jono.nowwidget.action.PANEL` (an activity, like NOTE; only from Flick): Now's full panel.
