@@ -450,16 +450,34 @@ class TimelineActivity : Activity() {
         }
         box.addView(spinner)
 
-        // Free-written words: what it was, with the activity above as its category. Clear it to make
-        // this a plain entry of that activity again.
-        box.addView(label("Title (your own words; optional)"))
+        // Which game, which movie, or his own words for it, with the activity above as its category. Clear it
+        // to make this a plain entry of that activity again.
+        val titleLabel = label("Which one?")
+        box.addView(titleLabel)
         val titleField = EditText(this).apply {
-            hint = "e.g. fixing the bike"
+            hint = "Its name, or your own words (optional)"
             setSingleLine(true)
             inputType = android.text.InputType.TYPE_CLASS_TEXT or android.text.InputType.TYPE_TEXT_FLAG_CAP_SENTENCES
             setText(entry?.title ?: "")
         }
         box.addView(titleField)
+        val titlePicks = WrapLayout(this)
+        box.addView(titlePicks)
+        val usedTitles = Store.titleUses(this)
+        fun showTitles(act: com.jono.nowwidget.core.Act) {
+            titleLabel.text = FreeWrite.ask(act.name)
+            titlePicks.removeAllViews()
+            FreeWrite.specifics(usedTitles, act.id, 6).forEach { t ->
+                titlePicks.addView(chip(t, false) { titleField.setText(t) })
+            }
+        }
+        spinner.onItemSelectedListener = object : android.widget.AdapterView.OnItemSelectedListener {
+            override fun onItemSelected(p: android.widget.AdapterView<*>?, v: android.view.View?, at: Int, id: Long) {
+                acts.getOrNull(at)?.let { showTitles(it) }
+            }
+            override fun onNothingSelected(p: android.widget.AdapterView<*>?) {}
+        }
+        acts.getOrNull(spinner.selectedItemPosition)?.let { showTitles(it) }
 
         // "Eat + Family": other activities at the same time. Each counts the whole time in the stats.
         box.addView(label("Also doing"))

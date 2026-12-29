@@ -104,13 +104,16 @@ object LogRules {
         stepMinutes: Int,
         inheritedContextId: Long? = null,
         inheritedLinks: Set<Long> = emptySet(),
+        /** The latest one's title only says which one it is ("Game: chess"), so it's still its activity's button. */
+        titleIsDetail: Boolean = false,
     ): Tap {
         if (latest == null) return Tap.Start(activityId, now)
-        val fresh = now - latest.start < GRACE_MS && !latestHasMoments
+        // Saying which one it is means it was no mistake, like a note.
+        val fresh = now - latest.start < GRACE_MS && !latestHasMoments && !(titleIsDetail && latest.title != null)
         val isMarked = marked(latest, inheritedContextId, inheritedLinks)
         // A free-written entry ("fixing the bike", category Other) isn't its category's button: tapping
         // that button is a switch to the plain activity, not "the same again".
-        if (latest.activityId == activityId && latest.title == null) {
+        if (latest.activityId == activityId && (latest.title == null || titleIsDetail)) {
             return when {
                 stepMinutes > 0 -> Tap.MoveBack(stepMinutes * 60_000L)
                 fresh && !isMarked -> Tap.Undo

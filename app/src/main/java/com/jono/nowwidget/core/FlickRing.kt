@@ -91,6 +91,7 @@ object FlickRing {
                 "act" to it.act.id, "name" to it.act.name, "emoji" to it.act.emoji,
                 // A step's words only where they may show on the lock screen.
                 "title" to it.title?.takeIf { _ -> lock || !it.forStep },
+                "ask" to if (it.forStep) null else FreeWrite.ask(it.act.name),
                 "since" to it.since,
                 "also" to it.also.map { a -> thing(a.name, a.emoji) },
                 "with" to it.with.map { l -> thing(l.title, l.emoji) },

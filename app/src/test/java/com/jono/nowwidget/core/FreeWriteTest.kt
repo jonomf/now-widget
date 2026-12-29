@@ -147,4 +147,20 @@ class FreeWriteTest {
         assertEquals("Other", w.project)
         assertTrue(w.description.startsWith("✏️ fixing the bike"))
     }
+
+    @Test fun theOnesUsedWithAnActivity() {
+        val used = listOf(
+            FreeWrite.Used("Chess", 1, 5), FreeWrite.Used("Star Quest", 3, 5), FreeWrite.Used("chess", 4, 5), FreeWrite.Used("A film", 9, 6),
+        )
+        assertEquals(listOf("chess", "Star Quest"), FreeWrite.specifics(used, 5))
+        assertEquals(listOf("Star Quest"), FreeWrite.matching(FreeWrite.specifics(used, 5), "que"))
+        assertEquals(listOf("chess", "Star Quest"), FreeWrite.matching(FreeWrite.specifics(used, 5), " "))
+    }
+
+    @Test fun asksInTheActivitysWords() {
+        assertEquals("Which game?", FreeWrite.ask("Game"))
+        assertEquals("Watching what?", FreeWrite.ask("Watch"))
+        assertEquals("Reading what?", FreeWrite.ask("Read"))
+        assertEquals("Which one?", FreeWrite.ask("Bread")) // only a word's start counts
+    }
 }

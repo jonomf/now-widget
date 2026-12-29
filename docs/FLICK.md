@@ -28,7 +28,7 @@ never waits for Now when it opens. Flick can also ask for a fresh copy: explicit
 
     {
       "v": 1, "at": <ms when built>,
-      "on": {"act": <id>, "name": "Chores", "emoji": "🧹", "title": "Pack bags" | null, "since": <ms>,
+      "on": {"act": <id>, "name": "Chores", "emoji": "🧹", "title": "Pack bags" | null, "ask": "Which game?" | null, "since": <ms>,
              "also": [{"name": "Family", "emoji": "🏡"}],          // the other activities on it
              "with": [{"name": "Ana", "emoji": ""}],               // who's there
              "alone": true|false,                                   // said there's no one; false with an empty "with": not said
@@ -53,6 +53,10 @@ never waits for Now when it opens. Flick can also ask for a fresh copy: explicit
       "mood": {"face": 4, "name": "good", "at": <ms>,   // last feeling in the past day: 1 frown to 5 smile
                "emoji": "🙂", "tags": [{"name": "calm", "emoji": "🌊"}]} | null
     }
+
+`on.title` says which one it is (the game, the movie, his own words), or is the planned step's. `on.ask` is how to ask for it,
+null for a planned step: Flick may offer it, and opens `com.jono.nowwidget.action.TITLE` (an activity, like PANEL), Now's box
+for the title of what's on. The hub's `entry` records have the same `title`.
 
 `events` also has the people garden's texts, calls and hangs. An event's `note` (200 characters at most) is for a panel
 opened on purpose: at a glance, or over the lock screen, only show that there is one ("…").
@@ -100,4 +104,4 @@ PANEL; only from Flick): the day so far as a pop-up timeline, with ‹ › to ot
 pictures, since Now has none: extra `pictures`, a Bundle of name → small WebP (about 96px; 60 at most, 400 KB together).
 Now matches them by name and keeps them only in memory.
 
-NOTE, EVENT, PANEL and DAY are aliases of Now's own screens, behind `com.jono.nowwidget.permission.DOING` (only Flick's certificate has it).
+NOTE, EVENT, TITLE, PANEL and DAY are aliases of Now's own screens, behind `com.jono.nowwidget.permission.DOING` (only Flick's certificate has it).

@@ -638,6 +638,8 @@ object Store {
             inheritedContextId = cur?.let { contextBefore(ctx, it) },
             // What the check-in flow put on it by itself isn't something you added.
             inheritedLinks = (cur?.let { inheritedLinks(ctx, it) } ?: emptySet()) + (mistake?.links ?: emptySet()),
+            // Which game, which movie. Words filed under Other, and a plan step's, are a thing of their own.
+            titleIsDetail = cur != null && cur.plan == null && cur.activityId != otherActivityIfAny(ctx),
         )
         return tx(ctx) { val made = when (action) {
             is LogRules.Tap.Start -> {
@@ -1428,6 +1430,14 @@ object Store {
 
     fun setContext(ctx: Context, entryId: Long, contextId: Long?) {
         val v = ContentValues().apply { if (contextId != null) put("context_id", contextId) else putNull("context_id") }
+        db(ctx).update("entry", v, "id=?", args(entryId))
+        startOf(ctx, entryId)?.let { dirtyAround(ctx, it) }
+    }
+
+    /** Which one it is ("Game": which game), nothing else about the entry. Blank: just its activity again. */
+    fun setTitle(ctx: Context, entryId: Long, title: String?) {
+        val t = FreeWrite.clean(title)
+        val v = ContentValues().apply { if (t != null) put("title", t) else putNull("title") }
         db(ctx).update("entry", v, "id=?", args(entryId))
         startOf(ctx, entryId)?.let { dirtyAround(ctx, it) }
     }

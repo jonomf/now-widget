@@ -119,6 +119,7 @@ class PanelBody(
                 s.shiftNote,
             )
             line(parts.joinToString(" · "), 13f, 0.7f)
+            if (act != null && cur.plan == null) which(wrap())
             // "Also doing": each extra with ✕ to take it off.
             if (s.extras.isNotEmpty()) {
                 val also = wrap()
@@ -182,6 +183,24 @@ class PanelBody(
             textSize = 12f
             setPadding(a.dp(10), a.dp(4), a.dp(10), a.dp(4))
         })
+    }
+
+    /** Which game, which movie: the one it is (tap to change it), else the last few with this activity, then the box. */
+    private fun which(row: WrapLayout) {
+        val cur = s.cur ?: return
+        val act = s.act ?: return
+        cur.title?.let { t ->
+            row.addView(a.chip("✎ $t", false) { a.startActivity(TitleActivity.of(a, cur.id)) }
+                .apply { contentDescription = "Change which one it is: $t" })
+            return
+        }
+        row.addView(a.chip("✎ " + FreeWrite.ask(act.name), false) { a.startActivity(TitleActivity.of(a, cur.id)) })
+        FreeWrite.specifics(Store.titleUses(a), act.id, 4).forEach { t ->
+            row.addView(a.chip(t, false) {
+                Store.setTitle(a, cur.id, t)
+                changed()
+            }.apply { a.setChipLight(this) })
+        }
     }
 
     /** "Started 2:30p (45m ago) · Eat now 25m", then −5 −15 … ＋5, Undo, Set time…. */

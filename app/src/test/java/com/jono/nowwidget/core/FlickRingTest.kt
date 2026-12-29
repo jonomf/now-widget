@@ -73,7 +73,7 @@ class FlickRingTest {
         assertEquals(500L, r["at"])
         assertEquals(
             mapOf(
-                "act" to 3L, "name" to "Eat", "emoji" to "e3", "title" to "Pack bags", "since" to 100L,
+                "act" to 3L, "name" to "Eat", "emoji" to "e3", "title" to "Pack bags", "ask" to null, "since" to 100L,
                 "also" to emptyList<Any>(), "with" to emptyList<Any>(), "alone" to false, "place" to null, "context" to null,
             ),
             r["on"],
@@ -94,6 +94,7 @@ class FlickRingTest {
         // His own words on an entry that's no step show as they do on the lock screen.
         @Suppress("UNCHECKED_CAST") val free = FlickRing.build(1L, on.copy(forStep = false, title = "fixing the bike"), null, false, acts, "x")["on"] as Map<String, Any?>
         assertEquals("fixing the bike", free["title"])
+        assertEquals("Which one?", free["ask"])
         val idle = FlickRing.build(1L, null, null, false, acts, "x")
         assertNull(idle["on"])
         assertNull(idle["up"])

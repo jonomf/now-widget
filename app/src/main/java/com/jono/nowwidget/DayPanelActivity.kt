@@ -232,6 +232,8 @@ class DayPanelActivity : Activity() {
                 this.text = (listOf(r.name) + r.acts.drop(1).map { it.name }).joinToString(" + ")
             })
             val detail = listOf(
+                // "Chess" is a Game: its activity by name too.
+                r.acts.firstOrNull()?.name?.takeIf { it != r.name } ?: "",
                 if (r.running) Fmt.dur(r.ms) + " so far" else Fmt.dur(r.ms),
                 r.place?.label ?: "", r.context?.label ?: "", r.people.joinToString(", ") { it.title },
             ).filter { it.isNotBlank() }.joinToString(" · ")

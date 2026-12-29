@@ -83,6 +83,28 @@ object FreeWrite {
         return out.take(max)
     }
 
+    /** The titles used with activity [actId], newest first: the games for Game, the movies for Watch. */
+    fun specifics(used: List<Used>, actId: Long, max: Int = RECENT): List<String> = recent(used.filter { it.activityId == actId }, max)
+
+    /** Those of [titles] with [query] in them, ones where it starts a word first; blank: all of them. */
+    fun matching(titles: List<String>, query: String): List<String> {
+        val q = clean(query)?.lowercase() ?: return titles
+        return titles.filter { it.lowercase().contains(q) }.sortedBy { t -> if (t.lowercase().split(' ').any { it.startsWith(q) } || t.lowercase().startsWith(q)) 0 else 1 }
+    }
+
+    /** How to ask which one it is, for an activity by its name. Fits one that's over as well. */
+    fun ask(activity: String): String {
+        val w = words(activity).split(' ')
+        fun has(vararg starts: String) = w.any { x -> starts.any { x.startsWith(it) } }
+        return when {
+            has("game", "gaming") -> "Which game?"
+            has("watch", "movie", "film", "tv") -> "Watching what?"
+            has("read", "book") -> "Reading what?"
+            has("listen", "music", "podcast") -> "Listening to what?"
+            else -> "Which one?"
+        }
+    }
+
     /** How many times each title (lowercased) was used. */
     fun counts(used: List<Used>): Map<String, Int> {
         val out = HashMap<String, Int>()

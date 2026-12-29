@@ -140,6 +140,16 @@
             android:theme="@style/Panel"
             android:windowSoftInputMode="stateHidden|adjustResize" />
 
+        <!-- "Which game?": what exactly it is that's on. -->
+        <activity
+            android:name=".TitleActivity"
+            android:excludeFromRecents="true"
+            android:exported="false"
+            android:launchMode="singleTask"
+            android:taskAffinity=""
+            android:theme="@style/Panel"
+            android:windowSoftInputMode="stateAlwaysVisible|adjustResize" />
+
         <!-- The activity buttons' ＋: say what you're doing in your own words. -->
         <activity
             android:name=".FreeWriteActivity"
@@ -217,6 +227,17 @@
             android:targetActivity=".EventActivity">
             <intent-filter>
                 <action android:name="com.jono.nowwidget.action.EVENT" />
+                <category android:name="android.intent.category.DEFAULT" />
+            </intent-filter>
+        </activity-alias>
+
+        <activity-alias
+            android:name=".FlickTitle"
+            android:exported="true"
+            android:permission="com.jono.nowwidget.permission.DOING"
+            android:targetActivity=".TitleActivity">
+            <intent-filter>
+                <action android:name="com.jono.nowwidget.action.TITLE" />
                 <category android:name="android.intent.category.DEFAULT" />
             </intent-filter>
         </activity-alias>

@@ -8,6 +8,7 @@ import android.os.Bundle
 import android.text.format.DateFormat
 import android.view.Gravity
 import android.widget.FrameLayout
+import android.widget.LinearLayout
 import android.widget.ScrollView
 import com.jono.nowwidget.core.FlowStep
 import com.jono.nowwidget.core.FreeWrite
@@ -187,7 +188,22 @@ class PanelActivity : Activity() {
         card.removeAllViews()
         if (s.flow != null) {
             scroll = null
-            card.addView(WidgetRenderer.buildPanel(this, s).apply(this, card))
+            // Where, who and how it feels don't ask which game: that's a line above them.
+            val cur = s.cur
+            val act = s.act
+            if (cur == null || act == null || cur.plan != null) {
+                card.addView(WidgetRenderer.buildPanel(this, s).apply(this, card))
+                return
+            }
+            val flow = FrameLayout(this)
+            flow.addView(WidgetRenderer.buildPanel(this, s).apply(this, flow))
+            card.addView(LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                addView(chip("✎ " + (cur.title ?: FreeWrite.ask(act.name)), false) {
+                    startActivity(TitleActivity.of(this@PanelActivity, cur.id))
+                }, LinearLayout.LayoutParams(-2, -2).apply { bottomMargin = dp(8) })
+                addView(flow, LinearLayout.LayoutParams(-1, 0, 1f))
+            })
             return
         }
         // The sections: ordinary views, so the panel can scroll when it's taller than the screen.

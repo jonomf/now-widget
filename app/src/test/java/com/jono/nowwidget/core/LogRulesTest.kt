@@ -136,4 +136,15 @@ class LogRulesTest {
         assertEquals(null, LogRules.contextForNew(IDLE, 4L))
         assertEquals(null, LogRules.contextForNew(7, null))
     }
+
+    @Test fun whichGameItIsKeepsItTheGameButton() {
+        val m = 60_000L
+        val now = 1_000 * m
+        val game = Entry(2, 6, now - 10 * m, title = "chess")
+        assertEquals(LogRules.Tap.Start(IDLE, now), LogRules.tap(game, false, null, 6, now, 0, titleIsDetail = true))
+        // Just started, but named: never undone or replaced as a mistake.
+        val fresh = game.copy(start = now - 1_000)
+        assertEquals(LogRules.Tap.Start(IDLE, now), LogRules.tap(fresh, false, null, 6, now, 0, titleIsDetail = true))
+        assertEquals(LogRules.Tap.Start(7, now), LogRules.tap(fresh, false, null, 7, now, 0, titleIsDetail = true))
+    }
 }
