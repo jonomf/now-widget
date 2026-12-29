@@ -7,6 +7,7 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Build
+import com.jono.nowwidget.core.Events
 import com.jono.nowwidget.core.FlickRing
 import com.jono.nowwidget.core.IDLE
 import com.jono.nowwidget.core.LinkKind
@@ -72,7 +73,8 @@ object FlickLink {
         // The last feeling, if it's from the last day.
         val felt = FlickRing.lastFelt(recent, moods, Store.allTags(ctx))
         val day = FlickRing.day(Store.spans(ctx, Fmt.today(), s.now), s.cur?.id, Store.allActs(ctx), Store.allLinks(ctx), recent, moods)
-        return FlickRing.build(s.now, on, s.plan, Prefs.planTitlesOnLock(ctx), s.buttons, PLANNED_STEP, felt, s.idleSince, day)
+        val events = FlickRing.events(Events.shown(recent.filter { it.ts >= Fmt.today() }, Store.allActs(ctx), Store.allLinks(ctx), Store.allTrackers(ctx)))
+        return FlickRing.build(s.now, on, s.plan, Prefs.planTitlesOnLock(ctx), s.buttons, PLANNED_STEP, felt, s.idleSince, day, events)
     }
 
     /** Sends the ring to Flick when it changed ([force]: whatever it is, as an answer). Never throws. */

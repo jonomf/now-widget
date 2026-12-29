@@ -7,6 +7,7 @@ import android.text.format.DateFormat
 import android.widget.Toast
 import android.widget.LinearLayout
 import android.widget.TextView
+import com.jono.nowwidget.core.Events
 import com.jono.nowwidget.core.FreeWrite
 import com.jono.nowwidget.core.LinkKind
 import com.jono.nowwidget.core.Link
@@ -218,6 +219,7 @@ class PanelBody(
             view.addView(noteRow(if (s.cur == null) "＋ Add a note on now" else "＋ Add note: what is it?", 0.7f, "Add a note") {
                 a.startActivity(QuickNoteActivity.add(a))
             }, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT))
+            events(wrap())
             return
         }
         view.addView(noteRow(n.text, 1f, "Edit this note") {
@@ -226,6 +228,23 @@ class PanelBody(
         val row = wrap()
         row.addView(a.chip("＋ Add note", false) { a.startActivity(QuickNoteActivity.add(a)) })
         row.addView(a.chip("Edit", false) { a.startActivity(QuickNoteActivity.edit(a, n.id)) })
+        events(row)
+    }
+
+    /** ＋ Event in [row] (what's on stays on), then today's latest events, newest first: tap one to change it. */
+    private fun events(row: WrapLayout) {
+        row.addView(a.chip("＋ Event", false) { a.startActivity(EventActivity.add(a)) })
+        val today = Store.moments(a, DiaryDay.start(s.now), s.now + 1).filter { it.isEvent }.takeLast(4).reversed()
+        if (today.isEmpty()) return
+        val acts = Store.allActs(a).associateBy { it.id }
+        val links = Store.allLinks(a).associateBy { it.id }
+        val list = wrap()
+        today.forEach { m ->
+            val what = Events.label(m.actId?.let { acts[it] }, m.linkIds.mapNotNull { links[it]?.title })
+            list.addView(a.chip(Fmt.time(a, m.ts) + " " + what + (if (m.text.isBlank()) "" else " …"), false) {
+                a.startActivity(EventActivity.edit(a, m.id))
+            }.apply { textSize = 13f })
+        }
     }
 
     private fun noteRow(words: String, alphaV: Float, desc: String, onTap: () -> Unit) = TextView(a).apply {

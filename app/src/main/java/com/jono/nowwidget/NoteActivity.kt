@@ -172,8 +172,8 @@ class NoteActivity : Activity() {
 
     private fun reload() {
         val day = DiaryDay.start(System.currentTimeMillis())
-        // Tracker readings aren't check-ins: they're edited in the timeline.
-        moments = CheckInNav.order(Store.moments(this, day, DiaryDay.add(day, 1)).filter { it.kind != MomentKind.TRACKER })
+        // Tracker readings and events aren't check-ins: they're edited in the timeline.
+        moments = CheckInNav.order(Store.moments(this, day, DiaryDay.add(day, 1)).filter { it.kind != MomentKind.TRACKER && !it.isEvent })
     }
 
     private fun position(): Int = loaded?.let { l -> moments.indexOfFirst { it.id == l.id }.takeIf { it >= 0 } } ?: moments.size
@@ -188,7 +188,7 @@ class NoteActivity : Activity() {
         val text = if (cur == null) "" else {
             val moods = Store.allMoods(this).associateBy { it.id }
             val tags = Store.allTags(this).associateBy { it.id }
-            Store.momentsOf(this, cur.id).filter { it.kind != MomentKind.TRACKER }.takeLast(3).joinToString("\n") { m ->
+            Store.momentsOf(this, cur.id).filter { it.kind != MomentKind.TRACKER && !it.isEvent }.takeLast(3).joinToString("\n") { m ->
                 listOf(
                     Fmt.time(this, m.ts),
                     moodFace(m.moodId?.let { moods[it] }),

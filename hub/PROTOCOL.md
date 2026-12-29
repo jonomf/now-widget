@@ -48,13 +48,17 @@ Fields by kind (ids of other records are global ids; the "doing nothing" activit
   made by the phone when first needed, hidden from the lists of trackers to log)
 - `entry`: `act start links ctx title extras`. An entry runs until the next one starts.
   `start` ms; `links` [ids]; `ctx` id or null; `title` free-written words or null; `extras` [act ids]
-- `moment`: `ts kind title text mood entry tags refs src`. `kind` `note`/`feeling`/`tracker`; `mood`, `entry`
+- `moment`: `ts kind title text mood entry tags refs src`. `kind` `note`/`feeling`/`tracker`/`event`; `mood`, `entry`
   id or null; `tags` [ids]; `refs` [[kind, id]] (`activity`/`link`); `src` an import's dedupe key or null.
   A tracker reading (`kind` `tracker`) also has `tracker` (a tracker id), `value` (a pick's choice, a
   text's words, `"1"` for a toggle, `""` for a time or a number) and `amount` (a number or null: a
   number tracker's value, a pick's minutes). A time tracker's time is the moment's `ts`. Notes and
   feelings never have these three keys. A device that doesn't know trackers can skip `tracker`
   records and moments of kind `tracker`; it must keep them if it rewrites the sheet (it never does).
+  An event (`kind` `event`) is something that happened at `ts` while whatever was on went on ("messaged Ted"):
+  `refs` has at most one `["activity", <act id>]` (what it was) and a `["link", <person id>]` for each person,
+  `text` its note (may be `""`), `entry` what was on then or null; `title` is `""`, `mood` null, `tags` `[]`. It never
+  starts, ends or changes an entry and adds no time to anything. A device that doesn't know events skips them.
 - `day`: `day text hash prev`. One diary day's rendered `YYYY-M-D (now).md` note, for the PC to write into
   the vault (only sent while the phone's Settings → Obsidian says the PC writes the notes). Id
   `<device>:d:<day>`, so each day has one record per device and a newer version replaces the text.

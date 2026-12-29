@@ -18,6 +18,7 @@ import android.widget.Spinner
 import android.widget.TextView
 import android.widget.Toast
 import com.jono.nowwidget.core.EntryNote
+import com.jono.nowwidget.core.Events
 import com.jono.nowwidget.core.AreaSpan
 import com.jono.nowwidget.core.PlannedEvent
 import com.jono.nowwidget.core.PlannedVsActual
@@ -132,6 +133,14 @@ class TimelineActivity : Activity() {
             text = "Add something I forgot"
             setOnClickListener { edit(null) }
         })
+        // Something that happened at a moment, whatever was on: today at now, another day at noon.
+        col.addView(Button(this).apply {
+            text = "Add an event"
+            setOnClickListener {
+                val today = day == Fmt.today()
+                startActivity(if (today) EventActivity.add(this@TimelineActivity) else EventActivity.add(this@TimelineActivity, DiaryDay.at(day, 12, 0)))
+            }
+        })
         list = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         col.addView(list)
         setContentView(ScrollView(this).apply { addView(col) })
@@ -195,6 +204,8 @@ class TimelineActivity : Activity() {
         val moods = Store.allMoods(this).associateBy { it.id }
         val tags = Store.allTags(this).associateBy { it.id }
         trackers = Store.allTrackers(this).associateBy { it.id }
+        eventActs = acts
+        eventLinks = links
         dayLabel.text = Fmt.day(day)
         val health = Store.dayHealth(this, day, 1).firstOrNull()
         val healthParts = listOfNotNull(
@@ -356,6 +367,8 @@ class TimelineActivity : Activity() {
     }
 
     private var trackers: Map<Long, Tracker> = emptyMap()
+    private var eventActs: Map<Long, com.jono.nowwidget.core.Act> = emptyMap()
+    private var eventLinks: Map<Long, com.jono.nowwidget.core.Link> = emptyMap()
 
     private fun momentRow(m: Moment, moods: Map<Long, Mood>, tags: Map<Long, FeelingTag>, indent: Boolean): TextView {
         if (m.kind == MomentKind.TRACKER) {
@@ -365,6 +378,16 @@ class TimelineActivity : Activity() {
                 maxLines = 2
                 setPadding(if (indent) dp(20) else 0, dp(4), 0, dp(4))
                 setOnClickListener { editReading(m) }
+            }
+        }
+        if (m.isEvent) {
+            val what = Events.label(m.actId?.let { eventActs[it] }, m.linkIds.mapNotNull { eventLinks[it]?.title })
+            return TextView(this).apply {
+                text = listOf(Fmt.time(this@TimelineActivity, m.ts) + " " + what, m.text).filter { it.isNotBlank() }.joinToString(" — ")
+                textSize = 14f
+                maxLines = 6
+                setPadding(if (indent) dp(20) else 0, dp(4), 0, dp(4))
+                setOnClickListener { startActivity(EventActivity.edit(this@TimelineActivity, m.id)) }
             }
         }
         val parts = listOf(

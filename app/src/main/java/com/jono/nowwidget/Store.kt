@@ -20,6 +20,7 @@ import com.jono.nowwidget.core.DaylioData
 import com.jono.nowwidget.core.DiaryDay
 import com.jono.nowwidget.core.Entry
 import com.jono.nowwidget.core.EntryNote
+import com.jono.nowwidget.core.Events
 import com.jono.nowwidget.core.FeelingTag
 import com.jono.nowwidget.core.FlowSettings
 import com.jono.nowwidget.core.FreeWrite
@@ -1646,7 +1647,19 @@ object Store {
                 while (c.moveToNext()) tags.getOrPut(c.getLong(0)) { ArrayList() }.add(c.getLong(1))
             }
         }
-        return rows.map { it.copy(tags = tags[it.id] ?: emptyList()) }
+        val refs = refsOf(ctx, rows.filter { it.isEvent || it.kind == MomentKind.TRACKER }.map { it.id })
+        return rows.map { it.copy(tags = tags[it.id] ?: emptyList(), refs = refs[it.id] ?: emptyList()) }
+    }
+
+    /** What each of these moments points to, as (kind, id). */
+    private fun refsOf(ctx: Context, ids: List<Long>): Map<Long, List<Pair<String, Long>>> {
+        val out = HashMap<Long, MutableList<Pair<String, Long>>>()
+        ids.chunked(500).forEach { chunk ->
+            db(ctx).rawQuery("SELECT moment_id, kind, ref_id FROM moment_ref WHERE moment_id IN (${chunk.joinToString(",")}) ORDER BY kind, ref_id", null).use { c ->
+                while (c.moveToNext()) out.getOrPut(c.getLong(0)) { ArrayList() }.add(c.getString(1) to c.getLong(2))
+            }
+        }
+        return out
     }
 
     /** Moments in [from, to), oldest first. */
@@ -1695,8 +1708,8 @@ object Store {
     }
 
     fun updateMoment(ctx: Context, m: Moment, ts: Long, text: String, moodId: Long?, tags: Collection<Long>) {
-        // A tracker reading is changed with updateReading; this would make it a note.
-        if (m.kind == MomentKind.TRACKER) return
+        // A tracker reading is changed with updateReading, an event with updateEvent; this would make it a note.
+        if (m.kind == MomentKind.TRACKER || m.isEvent) return
         tx(ctx) { d ->
             val v = ContentValues().apply {
                 put("ts", ts)
@@ -1710,6 +1723,50 @@ object Store {
             dirtyDay(ctx, m.ts)
             dirtyDay(ctx, ts)
         }
+    }
+
+    // --- Events: something that happened while whatever was on went on (the rules are in core/Events.kt) ---
+
+    /** Logs an event at [ts]: never an entry, so what's on stays on. Returns the new moment's id. */
+    fun addEvent(ctx: Context, ts: Long, actId: Long?, people: Collection<Long>, text: String): Long = tx(ctx) { d ->
+        val on = entryAt(ctx, ts)
+        val id = d.insertOrThrow("moment", null, ContentValues().apply {
+            put("ts", ts)
+            put("kind", MomentKind.EVENT)
+            put("title", "")
+            put("text", text)
+            putNull("mood_id")
+            if (on != null) put("entry_id", on) else putNull("entry_id")
+        })
+        writeRefs(d, id, Events.refs(actId, people))
+        dirtyDay(ctx, ts)
+        id
+    }
+
+    /** Changes event [m]; at another time, it goes on whatever was on then. */
+    fun updateEvent(ctx: Context, m: Moment, ts: Long, actId: Long?, people: Collection<Long>, text: String) {
+        if (!m.isEvent) return
+        tx(ctx) { d ->
+            d.update("moment", ContentValues().apply {
+                put("ts", ts)
+                put("text", text)
+                if (ts != m.ts) entryAt(ctx, ts).let { on -> if (on != null) put("entry_id", on) else putNull("entry_id") }
+            }, "id=?", args(m.id))
+            d.delete("moment_ref", "moment_id=?", args(m.id))
+            writeRefs(d, m.id, Events.refs(actId, people))
+            dirtyDay(ctx, m.ts)
+            dirtyDay(ctx, ts)
+        }
+    }
+
+    private fun writeRefs(d: SQLiteDatabase, momentId: Long, refs: List<Pair<String, Long>>) =
+        refs.forEach { (kind, id) -> d.execSQL(StoreSql.INSERT_MOMENT_REF, arrayOf<Any>(momentId, kind, id)) }
+
+    /** How often each activity ([Events.ACTIVITY]) and person ([Events.LINK]) was on an event. */
+    fun eventUses(ctx: Context): Map<Pair<String, Long>, Int> {
+        val out = HashMap<Pair<String, Long>, Int>()
+        db(ctx).rawQuery(StoreSql.EVENT_USES, null).use { c -> while (c.moveToNext()) out[c.getString(0) to c.getLong(1)] = c.getInt(2) }
+        return out
     }
 
     private fun writeTags(d: SQLiteDatabase, momentId: Long, tags: Collection<Long>) {
@@ -2844,7 +2901,7 @@ object Store {
         }
         val v = ContentValues().apply {
             put("ts", ts)
-            put("kind", if (kind == MomentKind.FEELING || kind == MomentKind.NOTE || kind == MomentKind.TRACKER) kind else MomentKind.NOTE)
+            put("kind", if (kind == MomentKind.FEELING || kind == MomentKind.NOTE || kind == MomentKind.TRACKER || kind == MomentKind.EVENT) kind else MomentKind.NOTE)
             put("title", title)
             put("text", text)
             if (moodId != null) put("mood_id", moodId) else putNull("mood_id")

@@ -45,11 +45,11 @@ object EntryNote {
     }
 
     /**
-     * A note or feeling with words, which nothing but his own confirmed delete may remove (kind,
+     * A note, feeling or event with words, which nothing but his own confirmed delete may remove (kind,
      * text, whether it's a tracker reading). Readings, and notes or feelings without words, aren't.
      */
     fun guarded(kind: String, text: String?, reading: Boolean): Boolean =
-        (kind == MomentKind.NOTE || kind == MomentKind.FEELING) && !reading && clean(text ?: "").isNotEmpty()
+        (kind == MomentKind.NOTE || kind == MomentKind.FEELING || kind == MomentKind.EVENT) && !reading && clean(text ?: "").isNotEmpty()
 
     /**
      * Leaving the box without Save (Close, a tap outside, Back, Home): typed words are never lost.

@@ -22,11 +22,11 @@ object PanelSections {
     /**
      * The check-in the Feeling section shows and adds tags to: the latest moment (by time, then id)
      * on the current entry [entryId]; when idle (null), the latest loose one since [idleSince]
-     * (a check-in from before the gap isn't this one). Notes count; imported ones and tracker
-     * readings don't (a tag tapped there must never turn a reading into a feeling).
+     * (a check-in from before the gap isn't this one). Notes count; imported ones, tracker
+     * readings and events don't (a tag tapped there must never turn one of those into a feeling).
      */
     fun latestCheckIn(moments: List<Moment>, entryId: Long?, idleSince: Long?, imported: Set<Long> = emptySet()): Moment? =
-        moments.filter { it.id !in imported && it.kind != MomentKind.TRACKER }
+        moments.filter { it.id !in imported && it.kind != MomentKind.TRACKER && it.kind != MomentKind.EVENT }
             .filter { m -> if (entryId != null) m.entryId == entryId else m.entryId == null && (idleSince == null || m.ts >= idleSince) }
             .maxWithOrNull(compareBy<Moment>({ it.ts }, { it.id }))
 

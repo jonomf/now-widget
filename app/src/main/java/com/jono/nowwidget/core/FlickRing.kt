@@ -80,7 +80,8 @@ object FlickRing {
     }
 
     /** The ring as a map ([HubJson.write] makes it the JSON). */
-    fun build(at: Long, on: On?, offer: PlanSteps.Offer?, lock: Boolean, acts: List<Act>, hidden: String, felt: Felt? = null, idleSince: Long? = null, day: List<Map<String, Any?>> = emptyList()): Map<String, Any?> = mapOf(
+    fun build(at: Long, on: On?, offer: PlanSteps.Offer?, lock: Boolean, acts: List<Act>, hidden: String, felt: Felt? = null, idleSince: Long? = null, day: List<Map<String, Any?>> = emptyList(),
+              events: List<Map<String, Any?>> = emptyList()): Map<String, Any?> = mapOf(
         "v" to VERSION,
         "at" to at,
         "on" to on?.let {
@@ -96,6 +97,7 @@ object FlickRing {
             )
         },
         "day" to day,
+        "events" to events,
         "idle" to idleSince?.takeIf { on == null },
         "up" to up(offer, lock, hidden),
         "lock" to lock,
@@ -131,6 +133,16 @@ object FlickRing {
                 "mood" to felt?.let { mapOf("face" to face(it.mood.level), "emoji" to it.mood.emoji) },
             )
         }
+    }
+
+    /** Today's one-off events, oldest first (see [Events]): a moment each, beside the stretches of [day]. */
+    fun events(shown: List<Events.Shown>): List<Map<String, Any?>> = shown.takeLast(MAX_DAY).map { e ->
+        mapOf(
+            "at" to e.at,
+            "act" to (if (e.name.isBlank() && e.emoji.isBlank()) null else thing(e.name, e.emoji)),
+            "with" to e.who.map { thing(it.title, it.emoji) },
+            "note" to EntryNote.clean(e.note).take(Events.NOTE_MAX).ifEmpty { null },
+        )
     }
 
     private fun thing(name: String, emoji: String) = mapOf("name" to name, "emoji" to emoji)

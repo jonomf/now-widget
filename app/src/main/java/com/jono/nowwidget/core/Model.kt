@@ -72,9 +72,11 @@ object MomentKind {
     const val NOTE = "note"
     const val FEELING = "feeling"
     const val TRACKER = "tracker"
+    /** Something that happened at a moment while whatever was on went on ("just messaged Ted"); see [Events]. */
+    const val EVENT = "event"
 }
 
-/** Something noted at a point in time: a note, a feeling or a tracker reading. It may belong to an entry, or not. */
+/** Something noted at a point in time: a note, a feeling, a tracker reading or an event. It may belong to an entry, or not. */
 data class Moment(
     val id: Long,
     val ts: Long,
@@ -90,8 +92,15 @@ data class Moment(
     val value: String = "",
     /** A reading's number; null when it has none. */
     val amount: Double? = null,
+    /** What it points to, as ("activity", id) and ("link", id). Read for events and readings only. */
+    val refs: List<Pair<String, Long>> = emptyList(),
 ) {
     val isReading: Boolean get() = kind == MomentKind.TRACKER && trackerId != null
+    val isEvent: Boolean get() = kind == MomentKind.EVENT
+    /** An event's activity: what it was, not what was on. */
+    val actId: Long? get() = refs.firstOrNull { it.first == Events.ACTIVITY }?.second
+    /** The people it's about. */
+    val linkIds: List<Long> get() = refs.filter { it.first == Events.LINK }.map { it.second }
 }
 
 /** Level 1 is the best, 5 the worst, as in Daylio. Several moods may share a level. */

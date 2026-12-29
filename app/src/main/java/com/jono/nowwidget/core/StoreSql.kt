@@ -198,6 +198,9 @@ object StoreSql {
     /** A reading's own note ("💊 Meds — with food"): the moment's text (text, id). */
     const val SET_READING_TEXT = "UPDATE moment SET text = ? WHERE id = ? AND kind = 'tracker'"
 
+    /** How often each activity and person was on an event: (ref kind, id, times). */
+    const val EVENT_USES = "SELECT r.kind, r.ref_id, COUNT(*) FROM moment m JOIN moment_ref r ON r.moment_id = m.id WHERE m.kind = 'event' GROUP BY r.kind, r.ref_id"
+
     /** How many readings a tracker has (its kind is locked once it has any). */
     const val READING_COUNT = "SELECT COUNT(*) FROM moment WHERE tracker_id = ?"
 

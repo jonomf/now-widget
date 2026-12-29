@@ -35,6 +35,8 @@ never waits for Now when it opens. Flick can also ask for a fresh copy: explicit
       "day": [                      // today so far (from 4am), oldest first, without idle stretches
         {"at": <ms>, "to": <ms> | null, "acts": [{"name", "emoji"}, …], "with": [{"name", "emoji"}, …],   // to: null = going on
          "mood": {"face": 4, "emoji": "🙂"} | null} ],
+      "events": [                   // today's one-off events, oldest first: "just messaged Ted", while what's on goes on
+        {"at": <ms>, "act": {"name": "Phone", "emoji": "📱"} | null, "with": [{"name", "emoji"}, …], "note": "her new number" | null} ],
       "idle": <ms> | null,         // nothing on: since when
       "up": {                      // the planned step, or null: Flick's Up direction
         "ref": "plan/step", "title": "Pack bags", "line": "until 5:20" | "due 3:10" | "at 6:05",
@@ -50,7 +52,10 @@ never waits for Now when it opens. Flick can also ask for a fresh copy: explicit
                "emoji": "🙂", "tags": [{"name": "calm", "emoji": "🌊"}]} | null
     }
 
-`day`, `also`, `with`, `place`, `context`, `idle` and the mood's `emoji` and `tags` are only shown (Flick's touch spot draws
+`events` also has the people garden's texts, calls and hangs. An event's `note` (200 characters at most) is for a panel
+opened on purpose: at a glance, or over the lock screen, only show that there is one ("…").
+
+`day`, `events`, `also`, `with`, `place`, `context`, `idle` and the mood's `emoji` and `tags` are only shown (Flick's touch spot draws
 them); an older Flick ignores them. Pictures of people are Flick's own, matched by name.
 
 ## Now → Flick: open the ring
@@ -79,6 +84,9 @@ Now's exported activity with explicit action `com.jono.nowwidget.action.NOTE` (e
 Now's note entry and accepts only when the caller (referrer / calling package) is com.jono.flick with
 Flick's certificate.
 
+EVENT is another, the same way: `com.jono.nowwidget.action.EVENT` opens Now's event box (what, who, a note).
+It logs a moment and never changes what's on. A Now that has it sends `events` in the ring, even when empty.
+
 ## The full panel
 
 The centre of Flick's Now wheel opens `com.jono.nowwidget.action.PANEL` (an activity, like NOTE; only from Flick): Now's full panel.
@@ -90,4 +98,4 @@ PANEL; only from Flick): the day so far as a pop-up timeline, with ‹ › to ot
 pictures, since Now has none: extra `pictures`, a Bundle of name → small WebP (about 96px; 60 at most, 400 KB together).
 Now matches them by name and keeps them only in memory.
 
-NOTE, PANEL and DAY are aliases of Now's own screens, behind `com.jono.nowwidget.permission.DOING` (only Flick's certificate has it).
+NOTE, EVENT, PANEL and DAY are aliases of Now's own screens, behind `com.jono.nowwidget.permission.DOING` (only Flick's certificate has it).

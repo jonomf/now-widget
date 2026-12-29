@@ -113,6 +113,14 @@ class QuickNoteActivity : Activity() {
             setPadding(dp(20), dp(8), dp(20), 0)
             if (editing == null) addEarlier(this, now)
             addView(input)
+            // Something that happened, rather than about what's on: the event box, with these words.
+            if (editing == null) addView(WrapLayout(this@QuickNoteActivity).apply {
+                addView(this@QuickNoteActivity.chip("Make it an event: what, who…", false) {
+                    handled = true
+                    startActivity(EventActivity.add(this@QuickNoteActivity, text = input.text.toString()))
+                    dialog.dismiss()
+                }.apply { textSize = 13f })
+            })
             addView(ScrollView(this@QuickNoteActivity).apply { addView(rows) })
         }
         val what = if (act == null) "nothing on" else act.emoji + " " + FreeWrite.name(entry?.title, act)

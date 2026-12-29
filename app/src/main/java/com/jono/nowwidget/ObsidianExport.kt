@@ -16,6 +16,7 @@ import com.jono.nowwidget.core.NoteFolder
 import com.jono.nowwidget.core.WriteTarget
 import com.jono.nowwidget.core.DayMoment
 import com.jono.nowwidget.core.EntryNote
+import com.jono.nowwidget.core.Events
 import com.jono.nowwidget.core.DayAct
 import com.jono.nowwidget.core.DaySpan
 import com.jono.nowwidget.core.Together
@@ -313,6 +314,9 @@ object ObsidianExport {
                     )
                     else -> Trackers.label(mo.trackerId?.let { lk.trackers[it] }, mo.value, mo.amount)
                 },
+                event = if (!mo.isEvent) "" else Events.label(
+                    mo.actId?.let { lk.acts[it] }, mo.linkIds.mapNotNull { lk.links[it]?.title }.map { ObsidianDay.link(it, lk.notes[it]) },
+                ),
                 main = mo.id in mains,
             )
         }

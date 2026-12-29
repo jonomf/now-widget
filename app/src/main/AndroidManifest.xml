@@ -130,6 +130,16 @@
             android:theme="@style/Panel"
             android:windowSoftInputMode="stateAlwaysVisible|adjustResize" />
 
+        <!-- Something that happened, while what's on goes on: what, who, a note. -->
+        <activity
+            android:name=".EventActivity"
+            android:excludeFromRecents="true"
+            android:exported="false"
+            android:launchMode="singleTask"
+            android:taskAffinity=""
+            android:theme="@style/Panel"
+            android:windowSoftInputMode="stateHidden|adjustResize" />
+
         <!-- The activity buttons' ＋: say what you're doing in your own words. -->
         <activity
             android:name=".FreeWriteActivity"
@@ -167,7 +177,7 @@
             </intent-filter>
         </receiver>
 
-        <!-- Flick opens these three directly: the note entry, the full panel (the centre of its Now wheel), and the day.
+        <!-- Flick opens these four directly: the note entry, the event entry, the full panel (the centre of its Now wheel), and the day.
              Only an app holding DOING can, and only Flick's certificate gets it. -->
         <activity-alias
             android:name=".FlickNote"
@@ -196,6 +206,17 @@
             android:targetActivity=".DayPanelActivity">
             <intent-filter>
                 <action android:name="com.jono.nowwidget.action.DAY" />
+                <category android:name="android.intent.category.DEFAULT" />
+            </intent-filter>
+        </activity-alias>
+
+        <activity-alias
+            android:name=".FlickEvent"
+            android:exported="true"
+            android:permission="com.jono.nowwidget.permission.DOING"
+            android:targetActivity=".EventActivity">
+            <intent-filter>
+                <action android:name="com.jono.nowwidget.action.EVENT" />
                 <category android:name="android.intent.category.DEFAULT" />
             </intent-filter>
         </activity-alias>

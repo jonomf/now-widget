@@ -54,6 +54,8 @@ data class DayMoment(
     val imported: Boolean = false,
     /** A tracker reading, as text ("😴 Woke", "🚶 Walk · 30 min"); blank for notes and feelings. */
     val tracker: String = "",
+    /** A one-off event, as text ("📱 Phone w [[Ted]]", links already written); blank for everything else. */
+    val event: String = "",
     /**
      * Its entry's main note (see [EntryNote]), decided over the whole entry; null: not decided, so
      * the day's own moments decide (an entry running past 4am may have a later note on the next day).
@@ -209,7 +211,8 @@ object ObsidianDay {
     fun momentText(m: DayMoment): String? {
         val title = m.title.replace("\r", " ").replace("\n", " ").trim()
         val reading = m.tracker.replace("\r", " ").replace("\n", " ").trim()
-        val head = listOf(if (title.isEmpty()) "" else "**$title**", reading, feelingPart(m)).filter { it.isNotEmpty() }
+        val event = m.event.replace("\r", " ").replace("\n", " ").trim()
+        val head = listOf(if (title.isEmpty()) "" else "**$title**", reading, event, feelingPart(m)).filter { it.isNotEmpty() }
             .joinToString(" ")
         val text = m.text.replace("\r\n", "\n").replace('\r', '\n').trim().lines().joinToString("\n") { it.trimEnd() }
         return when {

@@ -111,6 +111,8 @@ object TogglDay {
 
     /** The words one moment adds to a description: its check-in part (when [checkIns]) then its note (when [notes]); null when nothing. */
     fun momentPart(m: DayMoment, notes: Boolean, checkIns: Boolean): String? {
+        // An event happened during the entry; it doesn't say what the entry was.
+        if (m.kind == MomentKind.EVENT) return null
         val feeling = if (checkIns) oneLine(ObsidianDay.feelingPart(m)) else ""
         val note = if (notes) {
             val title = oneLine(m.title)

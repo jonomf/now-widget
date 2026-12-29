@@ -968,7 +968,17 @@ def test_followed_step_goes_back_out():
     check(db.execute(SQL['STEP_VERSION'], (g,)).fetchone() == (501, 'ph-abc123', 0), 'sent once, as the newer version')
 
 
+def test_events():
+    # An event is a moment on what's on: its activity and people are refs, and no entry is made.
+    db = fresh_v2()
+    db.execute("INSERT INTO moment (id, ts, kind, text, entry_id) VALUES (1, 150, 'event', 'hi', NULL), (2, 160, 'event', '', NULL), (3, 170, 'feeling', '', NULL)")
+    for r in ((1, 'activity', 4), (1, 'link', 7), (1, 'link', 7), (2, 'activity', 4), (3, 'activity', 4)):
+        db.execute(SQL['INSERT_MOMENT_REF'], r)
+    check(sorted(db.execute(SQL['EVENT_USES']).fetchall()) == [('activity', 4, 2), ('link', 7, 1)], "only events' own uses")
+
+
 def main():
+    test_events()
     test_delete_detaches()
     test_moments_follow_the_covering_entry()
     test_nevermind_switch_keeps_notes()
