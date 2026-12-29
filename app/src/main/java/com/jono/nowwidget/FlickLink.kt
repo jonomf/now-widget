@@ -9,6 +9,7 @@ import android.content.pm.PackageManager
 import android.os.Build
 import com.jono.nowwidget.core.FlickRing
 import com.jono.nowwidget.core.IDLE
+import com.jono.nowwidget.core.LinkKind
 
 /**
  * Flick (com.jono.flick), the front door: Now hands it the ring ([FlickRing], docs/FLICK.md) whenever
@@ -59,10 +60,16 @@ object FlickLink {
 
     /** The ring as the widget [s] shows things now. */
     fun ring(ctx: Context, s: Snapshot): Map<String, Any?> {
-        val on = s.cur?.let { c -> s.act?.let { FlickRing.On(it, c.title, c.start, forStep = c.plan != null) } }
+        val on = s.cur?.let { c ->
+            s.act?.let {
+                val with = if (c.links.isEmpty()) emptyList()
+                else Store.allLinks(ctx).filter { l -> l.kind == LinkKind.PERSON && l.id in c.links }
+                FlickRing.On(it, c.title, c.start, forStep = c.plan != null, s.extras, with, s.place, s.context)
+            }
+        }
         // The last feeling, if it's from the last day.
-        val felt = FlickRing.lastFelt(Store.moments(ctx, s.now - 24 * 3600_000L, s.now + 1), Store.allMoods(ctx))
-        return FlickRing.build(s.now, on, s.plan, Prefs.planTitlesOnLock(ctx), s.buttons, PLANNED_STEP, felt)
+        val felt = FlickRing.lastFelt(Store.moments(ctx, s.now - 24 * 3600_000L, s.now + 1), Store.allMoods(ctx), Store.allTags(ctx))
+        return FlickRing.build(s.now, on, s.plan, Prefs.planTitlesOnLock(ctx), s.buttons, PLANNED_STEP, felt, s.idleSince)
     }
 
     /** Sends the ring to Flick when it changed ([force]: whatever it is, as an answer). Never throws. */

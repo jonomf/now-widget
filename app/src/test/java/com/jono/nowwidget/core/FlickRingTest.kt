@@ -52,7 +52,13 @@ class FlickRingTest {
         val r = FlickRing.build(500L, on, o, true, acts, "Planned step")
         assertEquals(1L, r["v"])
         assertEquals(500L, r["at"])
-        assertEquals(mapOf("act" to 3L, "name" to "Eat", "emoji" to "e3", "title" to "Pack bags", "since" to 100L), r["on"])
+        assertEquals(
+            mapOf(
+                "act" to 3L, "name" to "Eat", "emoji" to "e3", "title" to "Pack bags", "since" to 100L,
+                "also" to emptyList<Any>(), "with" to emptyList<Any>(), "place" to null, "context" to null,
+            ),
+            r["on"],
+        )
         assertEquals(mapOf("ref" to "p/a", "title" to "Pack bags", "line" to "until 5:20", "phase" to "DOING", "tap" to "DONE"), r["up"])
         assertEquals(true, r["lock"])
         assertEquals(listOf("NOTHING", "NOTE"), r["spare"])
@@ -78,6 +84,24 @@ class FlickRingTest {
         @Suppress("UNCHECKED_CAST") val back = Json.parse(json) as Map<String, Any?>
         assertEquals(r["up"], back["up"])
         assertEquals(r["groups"], back["groups"])
+    }
+
+    @Test
+    fun whatElseIsOnAndWho() {
+        fun link(id: Long, name: String, kind: String, emoji: String) = Link(id, name, kind, emoji, 0, false)
+        val on = FlickRing.On(
+            acts[0], null, 100L, false, also = listOf(acts[1]),
+            with = listOf(link(1, "Ana", LinkKind.PERSON, ""), link(2, "Ben", LinkKind.PERSON, "🦊")),
+            place = link(3, "Home", LinkKind.PLACE, "🏠"),
+        )
+        @Suppress("UNCHECKED_CAST") val o = FlickRing.build(1L, on, null, true, acts, "x", idleSince = 50L)["on"] as Map<String, Any?>
+        assertEquals(listOf(mapOf("name" to "Work", "emoji" to "e1")), o["also"])
+        assertEquals(listOf(mapOf("name" to "Ana", "emoji" to ""), mapOf("name" to "Ben", "emoji" to "🦊")), o["with"])
+        assertEquals(mapOf("name" to "Home", "emoji" to "🏠"), o["place"])
+        assertNull(FlickRing.build(1L, on, null, true, acts, "x", idleSince = 50L)["idle"])
+        assertEquals(50L, FlickRing.build(1L, null, null, true, acts, "x", idleSince = 50L)["idle"])
+        // Someone joining is a change worth sending.
+        assertFalse(FlickRing.same(FlickRing.build(1L, on, null, true, acts, "x"), FlickRing.build(1L, on.copy(with = emptyList()), null, true, acts, "x")))
     }
 
     @Test

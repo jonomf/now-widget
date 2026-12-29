@@ -28,7 +28,11 @@ never waits for Now when it opens. Flick can also ask for a fresh copy: explicit
 
     {
       "v": 1, "at": <ms when built>,
-      "on": {"act": <id>, "name": "Chores", "emoji": "🧹", "title": "Pack bags" | null, "since": <ms>} | null,
+      "on": {"act": <id>, "name": "Chores", "emoji": "🧹", "title": "Pack bags" | null, "since": <ms>,
+             "also": [{"name": "Family", "emoji": "🏡"}],          // the other activities on it
+             "with": [{"name": "Ana", "emoji": ""}],               // who's there
+             "place": {"name": "Home", "emoji": "🏠"} | null, "context": {…} | null} | null,
+      "idle": <ms> | null,         // nothing on: since when
       "up": {                      // the planned step, or null: Flick's Up direction
         "ref": "plan/step", "title": "Pack bags", "line": "until 5:20" | "due 3:10" | "at 6:05",
         "phase": "CURRENT|LATE|PAUSED|DOING|FINISHED|NEXT",
@@ -39,8 +43,12 @@ never waits for Now when it opens. Flick can also ask for a fresh copy: explicit
         {"name": "Body", "acts": [{"id": 3, "name": "Eat", "emoji": "🍽"}, ...]}, ...
       ],
       "spare": ["NOTHING", "NOTE"],  // the two remaining directions
-      "mood": {"face": 4, "name": "good", "at": <ms>} | null   // last feeling in the past day: 1 frown to 5 smile
+      "mood": {"face": 4, "name": "good", "at": <ms>,   // last feeling in the past day: 1 frown to 5 smile
+               "emoji": "🙂", "tags": [{"name": "calm", "emoji": "🌊"}]} | null
     }
+
+`also`, `with`, `place`, `context`, `idle` and the mood's `emoji` and `tags` are only shown (Flick's touch spot draws
+them); an older Flick ignores them. Pictures of people are Flick's own, matched by name.
 
 ## Now → Flick: open the ring
 

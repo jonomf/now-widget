@@ -14,18 +14,22 @@ object FlickRing {
     val SPARE = listOf("NOTHING", "NOTE")
 
     /** What's on: the entry and its activity. [title] the entry's own words, if any. */
-    data class On(val act: Act, val title: String?, val since: Long, val forStep: Boolean)
+    data class On(
+        val act: Act, val title: String?, val since: Long, val forStep: Boolean,
+        /** The other activities on it ("Eat + Family"), who's there, and where. */
+        val also: List<Act> = emptyList(), val with: List<Link> = emptyList(), val place: Link? = null, val context: Link? = null,
+    )
 
     /** The last feeling noted, for Flick's feeling zone. */
-    data class Felt(val mood: Mood, val at: Long)
+    data class Felt(val mood: Mood, val at: Long, val tags: List<FeelingTag> = emptyList())
 
     /** Flick's face (1 frown to 5 smile) for a mood of [level] (1 best to 5 worst). */
     fun face(level: Int): Int = (6 - level).coerceIn(1, 5)
 
     /** The newest feeling with a mood among [moments]. */
-    fun lastFelt(moments: List<Moment>, moods: List<Mood>): Felt? =
+    fun lastFelt(moments: List<Moment>, moods: List<Mood>, tags: List<FeelingTag> = emptyList()): Felt? =
         moments.filter { it.kind == MomentKind.FEELING && it.moodId != null }.maxByOrNull { it.ts }
-            ?.let { m -> moods.firstOrNull { it.id == m.moodId }?.let { Felt(it, m.ts) } }
+            ?.let { m -> moods.firstOrNull { it.id == m.moodId }?.let { Felt(it, m.ts, m.tags.mapNotNull { id -> tags.firstOrNull { t -> t.id == id } }) } }
 
     /**
      * Groups for the ring: the activities with a button, in Now's order (position), grouped by their
@@ -76,7 +80,7 @@ object FlickRing {
     }
 
     /** The ring as a map ([HubJson.write] makes it the JSON). */
-    fun build(at: Long, on: On?, offer: PlanSteps.Offer?, lock: Boolean, acts: List<Act>, hidden: String, felt: Felt? = null): Map<String, Any?> = mapOf(
+    fun build(at: Long, on: On?, offer: PlanSteps.Offer?, lock: Boolean, acts: List<Act>, hidden: String, felt: Felt? = null, idleSince: Long? = null): Map<String, Any?> = mapOf(
         "v" to VERSION,
         "at" to at,
         "on" to on?.let {
@@ -85,16 +89,28 @@ object FlickRing {
                 // A step's words only where they may show on the lock screen.
                 "title" to it.title?.takeIf { _ -> lock || !it.forStep },
                 "since" to it.since,
+                "also" to it.also.map { a -> thing(a.name, a.emoji) },
+                "with" to it.with.map { l -> thing(l.title, l.emoji) },
+                "place" to it.place?.let { l -> thing(l.title, l.emoji) },
+                "context" to it.context?.let { l -> thing(l.title, l.emoji) },
             )
         },
+        "idle" to idleSince?.takeIf { on == null },
         "up" to up(offer, lock, hidden),
         "lock" to lock,
         "groups" to groups(acts).map { (name, list) ->
             mapOf("name" to name, "acts" to list.map { mapOf("id" to it.id, "name" to it.name, "emoji" to it.emoji) })
         },
         "spare" to SPARE,
-        "mood" to felt?.let { mapOf("face" to face(it.mood.level), "name" to it.mood.name, "at" to it.at) },
+        "mood" to felt?.let {
+            mapOf(
+                "face" to face(it.mood.level), "name" to it.mood.name, "at" to it.at,
+                "emoji" to it.mood.emoji, "tags" to it.tags.map { t -> thing(t.name, t.emoji) },
+            )
+        },
     )
+
+    private fun thing(name: String, emoji: String) = mapOf("name" to name, "emoji" to emoji)
 
     fun json(ring: Map<String, Any?>): String = HubJson.write(ring)
 
