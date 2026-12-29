@@ -67,9 +67,12 @@ object FlickLink {
                 FlickRing.On(it, c.title, c.start, forStep = c.plan != null, s.extras, with, s.place, s.context)
             }
         }
+        val moods = Store.allMoods(ctx)
+        val recent = Store.moments(ctx, s.now - 24 * 3600_000L, s.now + 1)
         // The last feeling, if it's from the last day.
-        val felt = FlickRing.lastFelt(Store.moments(ctx, s.now - 24 * 3600_000L, s.now + 1), Store.allMoods(ctx), Store.allTags(ctx))
-        return FlickRing.build(s.now, on, s.plan, Prefs.planTitlesOnLock(ctx), s.buttons, PLANNED_STEP, felt, s.idleSince)
+        val felt = FlickRing.lastFelt(recent, moods, Store.allTags(ctx))
+        val day = FlickRing.day(Store.spans(ctx, Fmt.today(), s.now), s.cur?.id, Store.allActs(ctx), Store.allLinks(ctx), recent, moods)
+        return FlickRing.build(s.now, on, s.plan, Prefs.planTitlesOnLock(ctx), s.buttons, PLANNED_STEP, felt, s.idleSince, day)
     }
 
     /** Sends the ring to Flick when it changed ([force]: whatever it is, as an answer). Never throws. */

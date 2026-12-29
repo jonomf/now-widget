@@ -32,6 +32,9 @@ never waits for Now when it opens. Flick can also ask for a fresh copy: explicit
              "also": [{"name": "Family", "emoji": "🏡"}],          // the other activities on it
              "with": [{"name": "Ana", "emoji": ""}],               // who's there
              "place": {"name": "Home", "emoji": "🏠"} | null, "context": {…} | null} | null,
+      "day": [                      // today so far (from 4am), oldest first, without idle stretches
+        {"at": <ms>, "to": <ms> | null, "acts": [{"name", "emoji"}, …], "with": [{"name", "emoji"}, …],   // to: null = going on
+         "mood": {"face": 4, "emoji": "🙂"} | null} ],
       "idle": <ms> | null,         // nothing on: since when
       "up": {                      // the planned step, or null: Flick's Up direction
         "ref": "plan/step", "title": "Pack bags", "line": "until 5:20" | "due 3:10" | "at 6:05",
@@ -47,7 +50,7 @@ never waits for Now when it opens. Flick can also ask for a fresh copy: explicit
                "emoji": "🙂", "tags": [{"name": "calm", "emoji": "🌊"}]} | null
     }
 
-`also`, `with`, `place`, `context`, `idle` and the mood's `emoji` and `tags` are only shown (Flick's touch spot draws
+`day`, `also`, `with`, `place`, `context`, `idle` and the mood's `emoji` and `tags` are only shown (Flick's touch spot draws
 them); an older Flick ignores them. Pictures of people are Flick's own, matched by name.
 
 ## Now → Flick: open the ring

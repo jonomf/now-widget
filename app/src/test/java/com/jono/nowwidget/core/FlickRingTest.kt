@@ -105,6 +105,33 @@ class FlickRingTest {
     }
 
     @Test
+    fun theDaySoFar() {
+        val ana = Link(1, "Ana", LinkKind.PERSON, "", 0, false)
+        val home = Link(3, "Home", LinkKind.PLACE, "🏠", 0, false)
+        val spans = listOf(
+            Span(Entry(1, 3, 10, links = setOf(1, 3), extras = setOf(1)), 10, 20),
+            Span(Entry(2, IDLE, 20), 20, 30),
+            Span(Entry(3, 2, 30), 30, 40),
+        )
+        val moods = listOf(Mood(1, "good", 2, "🙂", 0, false))
+        val felt = listOf(Moment(1, 15, MomentKind.FEELING, "", "", 1, 1))
+        val d = FlickRing.day(spans, 3L, acts, listOf(ana, home), felt, moods)
+        assertEquals(2, d.size)
+        assertEquals(
+            mapOf(
+                "at" to 10L, "to" to 20L,
+                "acts" to listOf(mapOf("name" to "Eat", "emoji" to "e3"), mapOf("name" to "Work", "emoji" to "e1")),
+                "with" to listOf(mapOf("name" to "Ana", "emoji" to "")), "mood" to mapOf("face" to 4, "emoji" to "🙂"),
+            ),
+            d[0],
+        )
+        assertNull("going on: no end", d[1]["to"])
+        assertNull(d[1]["mood"])
+        val later = FlickRing.day(spans.dropLast(1) + Span(spans[2].entry, 30, 90), 3L, acts, listOf(ana, home), felt, moods)
+        assertEquals("time passing isn't news", d, later)
+    }
+
+    @Test
     fun sameIgnoresWhenItWasBuilt() {
         val a = FlickRing.build(1L, null, null, true, acts, "x")
         assertTrue(FlickRing.same(a, FlickRing.build(2L, null, null, true, acts, "x")))

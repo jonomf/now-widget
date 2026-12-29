@@ -80,7 +80,7 @@ object FlickRing {
     }
 
     /** The ring as a map ([HubJson.write] makes it the JSON). */
-    fun build(at: Long, on: On?, offer: PlanSteps.Offer?, lock: Boolean, acts: List<Act>, hidden: String, felt: Felt? = null, idleSince: Long? = null): Map<String, Any?> = mapOf(
+    fun build(at: Long, on: On?, offer: PlanSteps.Offer?, lock: Boolean, acts: List<Act>, hidden: String, felt: Felt? = null, idleSince: Long? = null, day: List<Map<String, Any?>> = emptyList()): Map<String, Any?> = mapOf(
         "v" to VERSION,
         "at" to at,
         "on" to on?.let {
@@ -95,6 +95,7 @@ object FlickRing {
                 "context" to it.context?.let { l -> thing(l.title, l.emoji) },
             )
         },
+        "day" to day,
         "idle" to idleSince?.takeIf { on == null },
         "up" to up(offer, lock, hidden),
         "lock" to lock,
@@ -109,6 +110,28 @@ object FlickRing {
             )
         },
     )
+
+    /** The most of a day that's sent: the latest ones. */
+    private const val MAX_DAY = 60
+
+    /**
+     * Today so far, oldest first: each stretch with its activities, people and last feeling. The one
+     * going on has no end (null), so that it doesn't count as news every minute.
+     */
+    fun day(spans: List<Span>, running: Long?, acts: List<Act>, links: List<Link>, moments: List<Moment>, moods: List<Mood>): List<Map<String, Any?>> {
+        val byId = acts.associateBy { it.id }
+        val people = links.filter { it.kind == LinkKind.PERSON }.associateBy { it.id }
+        return spans.filter { it.entry.activityId != IDLE }.takeLast(MAX_DAY).map { s ->
+            val on = s.entry.id == running
+            val felt = lastFelt(moments.filter { it.ts >= s.from && (on || it.ts < s.to) }, moods)
+            mapOf(
+                "at" to s.from, "to" to s.to.takeIf { !on },
+                "acts" to Together.acts(s.entry).mapNotNull { byId[it] }.map { thing(it.name, it.emoji) },
+                "with" to s.entry.links.mapNotNull { people[it] }.sortedBy { it.id }.map { thing(it.title, it.emoji) },
+                "mood" to felt?.let { mapOf("face" to face(it.mood.level), "emoji" to it.mood.emoji) },
+            )
+        }
+    }
 
     private fun thing(name: String, emoji: String) = mapOf("name" to name, "emoji" to emoji)
 
