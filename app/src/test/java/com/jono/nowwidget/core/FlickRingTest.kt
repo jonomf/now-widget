@@ -46,6 +46,25 @@ class FlickRingTest {
     }
 
     @Test
+    fun aloneOnlyWhenSaidAndTheLastPlaceOnlyWhenNoneIsSet() {
+        val home = Link(1, "Home", LinkKind.PLACE, "", 0, false)
+        val cafe = Link(2, "Cafe", LinkKind.PLACE, "", 1, false)
+        val ana = Link(3, "Ana", LinkKind.PERSON, "", 2, false)
+        val on = FlickRing.On(acts[0], null, 100L, forStep = false)
+        @Suppress("UNCHECKED_CAST") fun alone(o: FlickRing.On) = (FlickRing.build(1L, o, null, true, acts, "x")["on"] as Map<String, Any?>)["alone"]
+        assertEquals(false, alone(on))
+        assertEquals(true, alone(on.copy(alone = true)))
+        assertEquals(false, alone(on.copy(alone = true, with = listOf(ana))))
+        val spans = listOf(Entry(1, 1, 0, setOf(1L)), Entry(2, 1, 10, setOf(2L, 3L)), Entry(3, 1, 20, setOf(3L))).map { Span(it, it.start, it.start + 10) }
+        assertEquals(cafe, FlickRing.lastPlace(spans, listOf(home, cafe, ana)))
+        assertNull(FlickRing.lastPlace(spans.takeLast(1), listOf(home, cafe, ana)))
+        fun last(o: FlickRing.On?) = FlickRing.build(1L, o, null, true, acts, "x", lastPlace = cafe)["lastPlace"]
+        assertEquals(mapOf("name" to "Cafe", "emoji" to ""), last(null))
+        assertEquals(mapOf("name" to "Cafe", "emoji" to ""), last(on))
+        assertNull(last(on.copy(place = home)))
+    }
+
+    @Test
     fun theRingAsTheContractSaysAndTitlesOnlyWhenAllowed() {
         val o = offer(PlanSteps.Phase.DOING, b(PlanSteps.Tap.DONE, "p/a", true), b(PlanSteps.Tap.TICK, "p/x"), b(PlanSteps.Tap.UNDO, "p/a"))
         val on = FlickRing.On(acts[0], "Pack bags", 100L, forStep = true)
@@ -55,7 +74,7 @@ class FlickRingTest {
         assertEquals(
             mapOf(
                 "act" to 3L, "name" to "Eat", "emoji" to "e3", "title" to "Pack bags", "since" to 100L,
-                "also" to emptyList<Any>(), "with" to emptyList<Any>(), "place" to null, "context" to null,
+                "also" to emptyList<Any>(), "with" to emptyList<Any>(), "alone" to false, "place" to null, "context" to null,
             ),
             r["on"],
         )

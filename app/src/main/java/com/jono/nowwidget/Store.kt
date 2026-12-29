@@ -1265,9 +1265,12 @@ object Store {
     fun lastPlaceBefore(ctx: Context, e: Entry): Long? =
         contextQuery(ctx, StoreSql.LAST_PLACE_BEFORE, args(e.start, e.start, e.id))
 
+    /** The last non-idle entry before [e]. */
+    fun previousEntry(ctx: Context, e: Entry): Long? = contextQuery(ctx, StoreSql.PREV_NON_IDLE, args(e.start, e.start, e.id))
+
     /** The people on the last non-idle entry before [e], in your order of links. */
     fun previousPeople(ctx: Context, e: Entry): List<Long> {
-        val prev = contextQuery(ctx, StoreSql.PREV_NON_IDLE, args(e.start, e.start, e.id)) ?: return emptyList()
+        val prev = previousEntry(ctx, e) ?: return emptyList()
         val people = allLinks(ctx).filter { it.kind == LinkKind.PERSON }
         val on = linksFor(ctx, listOf(prev))[prev] ?: emptySet()
         return people.filter { it.id in on }.map { it.id }
@@ -3226,6 +3229,10 @@ object Prefs {
         // commit: the next tap may come in a new process right after this one dies.
         if (v == null) p(ctx).edit().remove("flow_state").commit() else p(ctx).edit().putString("flow_state", v).commit()
     }
+
+    /** The latest entry you said you were alone on (0: none); people on it say otherwise. */
+    fun aloneEntry(ctx: Context): Long = p(ctx).getLong("alone_entry", 0L)
+    fun setAloneEntry(ctx: Context, id: Long) = p(ctx).edit().putLong("alone_entry", id).commit().let { }
 
     // --- Writing reminders and the recap ---
 

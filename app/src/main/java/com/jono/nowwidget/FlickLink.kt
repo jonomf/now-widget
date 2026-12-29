@@ -65,7 +65,7 @@ object FlickLink {
             s.act?.let {
                 val with = if (c.links.isEmpty()) emptyList()
                 else Store.allLinks(ctx).filter { l -> l.kind == LinkKind.PERSON && l.id in c.links }
-                FlickRing.On(it, c.title, c.start, forStep = c.plan != null, s.extras, with, s.place, s.context)
+                FlickRing.On(it, c.title, c.start, forStep = c.plan != null, s.extras, with, s.place, s.context, alone = Prefs.aloneEntry(ctx) == c.id)
             }
         }
         val moods = Store.allMoods(ctx)
@@ -74,7 +74,10 @@ object FlickLink {
         val felt = FlickRing.lastFelt(recent, moods, Store.allTags(ctx))
         val day = FlickRing.day(Store.spans(ctx, Fmt.today(), s.now), s.cur?.id, Store.allActs(ctx), Store.allLinks(ctx), recent, moods)
         val events = FlickRing.events(Events.shown(recent.filter { it.ts >= Fmt.today() }, Store.allActs(ctx), Store.allLinks(ctx), Store.allTrackers(ctx)))
-        return FlickRing.build(s.now, on, s.plan, Prefs.planTitlesOnLock(ctx), s.buttons, PLANNED_STEP, felt, s.idleSince, day, events)
+        // Where you last said you were, when what's on (or nothing) doesn't say: from the last day only.
+        val last = if (s.cur != null && s.place != null) null
+        else FlickRing.lastPlace(Store.spans(ctx, s.now - 24 * 3600_000L, s.now), Store.allLinks(ctx))
+        return FlickRing.build(s.now, on, s.plan, Prefs.planTitlesOnLock(ctx), s.buttons, PLANNED_STEP, felt, s.idleSince, day, events, last)
     }
 
     /** Sends the ring to Flick when it changed ([force]: whatever it is, as an answer). Never throws. */

@@ -305,6 +305,14 @@ object CheckInFlow {
         }
     }
 
+    /**
+     * Whether [tap] on [state] says there's no one with you: None, or Next or Done with nobody chosen.
+     * An entry without people doesn't say that by itself: the question may never have been answered.
+     */
+    fun saidAlone(state: FlowState?, entry: FlowEntry?, tap: FlowTap, now: Long, shownStep: FlowStep? = null): Boolean =
+        state != null && live(state, entry, now) && state.step == FlowStep.WHO && (shownStep == null || shownStep == FlowStep.WHO) &&
+            (tap == FlowTap.None || (state.people.isEmpty() && (tap == FlowTap.Next || tap == FlowTap.Done)))
+
     /** Done: this step's choice and the defaults of the steps after it. */
     private fun doneEffects(s: FlowState, entry: FlowEntry): List<FlowEffect> {
         val out = ArrayList<FlowEffect>()

@@ -18,6 +18,8 @@ object FlickRing {
         val act: Act, val title: String?, val since: Long, val forStep: Boolean,
         /** The other activities on it ("Eat + Family"), who's there, and where. */
         val also: List<Act> = emptyList(), val with: List<Link> = emptyList(), val place: Link? = null, val context: Link? = null,
+        /** You said there's no one ([CheckInFlow.saidAlone]); without it, nobody in [with] only means it wasn't said. */
+        val alone: Boolean = false,
     )
 
     /** The last feeling noted, for Flick's feeling zone. */
@@ -81,7 +83,7 @@ object FlickRing {
 
     /** The ring as a map ([HubJson.write] makes it the JSON). */
     fun build(at: Long, on: On?, offer: PlanSteps.Offer?, lock: Boolean, acts: List<Act>, hidden: String, felt: Felt? = null, idleSince: Long? = null, day: List<Map<String, Any?>> = emptyList(),
-              events: List<Map<String, Any?>> = emptyList()): Map<String, Any?> = mapOf(
+              events: List<Map<String, Any?>> = emptyList(), lastPlace: Link? = null): Map<String, Any?> = mapOf(
         "v" to VERSION,
         "at" to at,
         "on" to on?.let {
@@ -92,12 +94,15 @@ object FlickRing {
                 "since" to it.since,
                 "also" to it.also.map { a -> thing(a.name, a.emoji) },
                 "with" to it.with.map { l -> thing(l.title, l.emoji) },
+                "alone" to (it.alone && it.with.isEmpty()),
                 "place" to it.place?.let { l -> thing(l.title, l.emoji) },
                 "context" to it.context?.let { l -> thing(l.title, l.emoji) },
             )
         },
         "day" to day,
         "events" to events,
+        // Only when what's on doesn't say where.
+        "lastPlace" to lastPlace?.takeIf { on?.place == null }?.let { thing(it.title, it.emoji) },
         "idle" to idleSince?.takeIf { on == null },
         "up" to up(offer, lock, hidden),
         "lock" to lock,
@@ -133,6 +138,12 @@ object FlickRing {
                 "mood" to felt?.let { mapOf("face" to face(it.mood.level), "emoji" to it.mood.emoji) },
             )
         }
+    }
+
+    /** The last place said among [spans] (oldest first). */
+    fun lastPlace(spans: List<Span>, links: List<Link>): Link? {
+        val places = links.filter { it.kind == LinkKind.PLACE }.associateBy { it.id }
+        return spans.asReversed().firstNotNullOfOrNull { s -> s.entry.links.firstNotNullOfOrNull { places[it] } }
     }
 
     /** Today's one-off events, oldest first (see [Events]): a moment each, beside the stretches of [day]. */

@@ -68,6 +68,10 @@ object CheckIn {
             return
         }
         apply(ctx, CheckInFlow.startEffects(st, e), now)
+        // "No one" carries over to the next activity, as people do.
+        if (st.applied && FlowStep.WHO in st.steps && st.people.isEmpty()) {
+            Store.previousEntry(ctx, cur)?.let { if (it == Prefs.aloneEntry(ctx)) Prefs.setAloneEntry(ctx, cur.id) }
+        }
         save(ctx, st, now)
     }
 
@@ -78,6 +82,7 @@ object CheckIn {
         val e = flowEntry(Store.current(ctx), Store.allLinks(ctx))
         val r = CheckInFlow.tap(state, e, t, now, shownStep)
         apply(ctx, r.effects, now)
+        if (e != null && CheckInFlow.saidAlone(state, e, t, now, shownStep)) Prefs.setAloneEntry(ctx, e.entryId)
         if (r.state == null) end(ctx) else save(ctx, r.state, now)
     }
 

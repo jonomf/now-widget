@@ -20,6 +20,21 @@ class CheckInFlowTest {
     private fun started(settings: FlowSettings = FlowSettings(), place: Long? = 1, people: List<Long> = listOf(10)) =
         CheckInFlow.start(entry, settings, place, people, now)!!
 
+    @Test
+    fun aloneIsOnlyWhatWasSaid() {
+        fun said(people: List<Long>, t: FlowTap, step: FlowStep = FlowStep.WHO, at: Long = now, shown: FlowStep? = null) =
+            CheckInFlow.saidAlone(started(people = people).copy(step = step), entry, t, at, shown)
+        assertTrue(said(listOf(10), FlowTap.None))
+        assertTrue(said(emptyList(), FlowTap.Next))
+        assertTrue(said(emptyList(), FlowTap.Done, shown = FlowStep.WHO))
+        assertFalse(said(listOf(10), FlowTap.Next))
+        assertFalse(said(emptyList(), FlowTap.Pick(10)))
+        // Not asked yet, too late, or a tap on a view that's out of date.
+        assertFalse(said(emptyList(), FlowTap.Done, step = FlowStep.WHERE))
+        assertFalse(said(emptyList(), FlowTap.Next, at = now + CheckInFlow.TIMEOUT_MS))
+        assertFalse(said(emptyList(), FlowTap.Next, shown = FlowStep.WHERE))
+    }
+
     // --- Scoring ---
 
     @Test

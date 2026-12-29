@@ -264,8 +264,9 @@ class PanelBody(
     // --- At and With ---
 
     /** The ones on the entry first (highlighted), then the ranked rest, then ＋. */
-    private fun linkChips(items: List<Link>, on: (Link) -> Boolean, kind: String, max: Int) {
+    private fun linkChips(items: List<Link>, on: (Link) -> Boolean, kind: String, max: Int, first: android.view.View? = null) {
         val row = wrap()
+        first?.let { row.addView(it) }
         val shown = (items.filter(on) + items.filter { !on(it) }).distinctBy { it.id }.take(max)
         shown.forEach { l ->
             row.addView(a.chip(l.label, on(l)) {
@@ -290,7 +291,14 @@ class PanelBody(
     private fun with() {
         val cur = s.cur ?: return
         view.addView(a.label("With"))
-        linkChips(s.people, { it.id in cur.links }, LinkKind.PERSON, 12)
+        // "Alone" is said, not guessed: nobody chosen only means it wasn't filled in.
+        val alone = Prefs.aloneEntry(a) == cur.id && s.people.none { it.id in cur.links }
+        val chip = a.chip("✕ Alone", alone) {
+            if (!alone) Store.setPeople(a, cur.id, emptySet())
+            Prefs.setAloneEntry(a, if (alone) 0L else cur.id)
+            changed()
+        }
+        linkChips(s.people, { it.id in cur.links }, LinkKind.PERSON, 12, first = chip)
     }
 
     // --- Feeling ---

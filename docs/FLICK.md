@@ -31,12 +31,14 @@ never waits for Now when it opens. Flick can also ask for a fresh copy: explicit
       "on": {"act": <id>, "name": "Chores", "emoji": "🧹", "title": "Pack bags" | null, "since": <ms>,
              "also": [{"name": "Family", "emoji": "🏡"}],          // the other activities on it
              "with": [{"name": "Ana", "emoji": ""}],               // who's there
+             "alone": true|false,                                   // said there's no one; false with an empty "with": not said
              "place": {"name": "Home", "emoji": "🏠"} | null, "context": {…} | null} | null,
       "day": [                      // today so far (from 4am), oldest first, without idle stretches
         {"at": <ms>, "to": <ms> | null, "acts": [{"name", "emoji"}, …], "with": [{"name", "emoji"}, …],   // to: null = going on
          "mood": {"face": 4, "emoji": "🙂"} | null} ],
       "events": [                   // today's one-off events, oldest first: "just messaged Sam", while what's on goes on
         {"at": <ms>, "act": {"name": "Phone", "emoji": "📱"} | null, "with": [{"name", "emoji"}, …], "note": "her new number" | null} ],
+      "lastPlace": {"name", "emoji"} | null,   // when "on" (or nothing on) has no place: the last one said in the past day
       "idle": <ms> | null,         // nothing on: since when
       "up": {                      // the planned step, or null: Flick's Up direction
         "ref": "plan/step", "title": "Pack bags", "line": "until 5:20" | "due 3:10" | "at 6:05",
@@ -55,7 +57,7 @@ never waits for Now when it opens. Flick can also ask for a fresh copy: explicit
 `events` also has the people garden's texts, calls and hangs. An event's `note` (200 characters at most) is for a panel
 opened on purpose: at a glance, or over the lock screen, only show that there is one ("…").
 
-`day`, `events`, `also`, `with`, `place`, `context`, `idle` and the mood's `emoji` and `tags` are only shown (Flick's touch spot draws
+`day`, `events`, `also`, `with`, `alone`, `place`, `lastPlace`, `context`, `idle` and the mood's `emoji` and `tags` are only shown (Flick's touch spot draws
 them); an older Flick ignores them. Pictures of people are Flick's own, matched by name.
 
 ## Now → Flick: open the ring
