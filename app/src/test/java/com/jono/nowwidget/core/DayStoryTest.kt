@@ -48,6 +48,18 @@ class DayStoryTest {
         assertEquals("by itself", got[2].marks.single().note)
     }
 
+    @Test fun anEventSaysWhatAndWhoAndChangesNothing() {
+        val a = Span(Entry(10, 1, 0), 0, 30 * min)
+        val ev = Moment(4, 10 * min, MomentKind.EVENT, "", "about the trip", null, 10, refs = Events.refs(2, listOf(1)))
+        val got = rows(listOf(a), listOf(ev)).single()
+        assertEquals(30 * min, got.ms)
+        val m = got.marks.single()
+        assertEquals(listOf("🏡", "Family · Ana", "about the trip"), listOf(m.emoji, m.words, m.note))
+        assertEquals(listOf("Ana"), m.people.map { it.title })
+        assertEquals(4L, m.event)
+        assertNull(got.felt)
+    }
+
     @Test fun quietStretches() {
         val short = Span(Entry(10, IDLE, 0), 0, 5 * min)
         val noted = Span(Entry(11, IDLE, 0), 5 * min, 9 * min)

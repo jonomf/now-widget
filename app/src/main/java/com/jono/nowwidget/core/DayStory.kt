@@ -8,11 +8,12 @@ package com.jono.nowwidget.core
 object DayStory {
     /**
      * [emoji] and [words] say what it was, [people] who it was with, [note] what was written about it.
-     * [feeling]: a mood, so it's also shown on the row itself.
+     * [feeling]: a mood, so it's also shown on the row itself. [event]: the moment's id, when it's one of his
+     * events (or a contact from the people garden, which is the same kind of thing but edited elsewhere: null).
      */
     data class Mark(
         val ts: Long, val emoji: String, val words: String, val note: String,
-        val people: List<Link> = emptyList(), val feeling: Boolean = false,
+        val people: List<Link> = emptyList(), val feeling: Boolean = false, val event: Long? = null,
     )
 
     /**
@@ -38,7 +39,11 @@ object DayStory {
         val moods: Map<Long, Mood>, val tags: Map<Long, FeelingTag>, val trackers: Map<Long, Tracker>,
     )
 
-    fun mark(m: Moment, w: Words): Mark {
+    fun mark(m: Moment, w: Words, acts: Map<Long, Act> = emptyMap(), links: Map<Long, Link> = emptyMap()): Mark {
+        Events.shown(listOf(m), acts.values.toList(), links.values.toList(), w.trackers.values.toList()).firstOrNull()?.let { e ->
+            val what = listOf(e.name, e.who.joinToString(", ") { it.title }).filter { it.isNotBlank() }.joinToString(" · ")
+            return Mark(m.ts, e.emoji.ifBlank { if (e.who.isEmpty()) "•" else "" }, what, e.note.trim(), e.who, event = m.id.takeIf { m.isEvent })
+        }
         if (m.kind == MomentKind.TRACKER) {
             return Mark(m.ts, "", Trackers.label(m.trackerId?.let { w.trackers[it] }, m.value, m.amount), m.text.trim())
         }
@@ -61,7 +66,7 @@ object DayStory {
         }
         val rows = ordered.mapNotNull { s ->
             val e = s.entry
-            val marks = under[e.id].orEmpty().map { mark(it, w) }
+            val marks = under[e.id].orEmpty().map { mark(it, w, acts, links) }
             if (e.activityId == IDLE && marks.isEmpty() && s.ms < QUIET_MS) return@mapNotNull null
             val linked = e.links.sorted().mapNotNull { links[it] }
             Row(
@@ -73,7 +78,7 @@ object DayStory {
             )
         }
         val loose = under[null].orEmpty().map { m ->
-            Row(null, m.ts, m.ts, false, "", emptyList(), emptyList(), null, null, listOf(mark(m, w)))
+            Row(null, m.ts, m.ts, false, "", emptyList(), emptyList(), null, null, listOf(mark(m, w, acts, links)))
         }
         return (rows + loose).sortedBy { it.from }
     }

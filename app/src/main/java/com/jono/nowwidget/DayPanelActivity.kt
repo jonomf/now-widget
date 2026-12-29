@@ -122,6 +122,7 @@ class DayPanelActivity : Activity() {
 
     override fun onResume() {
         super.onResume()
+        draw(false) // an event may have been added or changed on top of it
         WidgetRenderer.listeners.add(redraw)
         card.postDelayed(tick, 60_000L)
     }
@@ -179,6 +180,15 @@ class DayPanelActivity : Activity() {
             })
         }
         rows.forEach { list.addView(row(it)) }
+        list.addView(words(13f, R.color.accent_text).apply {
+            text = "＋ Something that happened"
+            gravity = Gravity.CENTER_VERTICAL
+            minHeight = dp(44)
+            setPadding(dp(72), 0, 0, 0)
+            setOnClickListener {
+                startActivity(if (today) EventActivity.add(this@DayPanelActivity) else EventActivity.add(this@DayPanelActivity, DiaryDay.at(day, 12, 0)))
+            }
+        })
         if (fresh) scroll.post { if (today) scroll.fullScroll(View.FOCUS_DOWN) else scroll.scrollTo(0, 0) }
     }
 
@@ -249,8 +259,11 @@ class DayPanelActivity : Activity() {
             text = Fmt.time(this@DayPanelActivity, m.ts)
             setPadding(0, dp(2), dp(6), 0)
         })
-        if (m.people.isNotEmpty()) box.addView(FacesView(this, m.people, dp(20)))
-        val said = listOf(m.emoji, m.words).filter { it.isNotBlank() }.joinToString(" ")
+        if (m.people.isNotEmpty()) {
+            if (m.emoji.isNotBlank()) box.addView(words(16f, R.color.widget_text).apply { text = m.emoji; setPadding(0, 0, dp(3), 0) })
+            box.addView(FacesView(this, m.people, dp(20)))
+        }
+        val said = listOf(if (m.people.isEmpty()) m.emoji else "", m.words).filter { it.isNotBlank() }.joinToString(" ")
         val note = if (full) m.note else m.note.replace('\n', ' ')
         box.addView(words(13f, R.color.widget_text).apply {
             text = listOf(said, note).filter { it.isNotBlank() }.joinToString(if (full && said.isNotBlank()) "\n" else "  ")
@@ -271,13 +284,18 @@ class DayPanelActivity : Activity() {
                     cornerRadius = dp(9).toFloat()
                     setColor(getColor(R.color.btn_bg))
                 }
+                if (m.event != null) setOnClickListener { toggle(m) }
             }, LinearLayout.LayoutParams(-2, -2).apply { marginStart = dp(6) })
-            box.setOnClickListener {
-                if (!open.remove(m.ts)) open.add(m.ts)
-                draw(false)
-            }
+            box.setOnClickListener { toggle(m) }
         }
+        // An event itself opens to be changed; its ⋯ still opens the note.
+        m.event?.let { id -> box.setOnClickListener { startActivity(EventActivity.edit(this, id)) } }
         return box
+    }
+
+    private fun toggle(m: DayStory.Mark) {
+        if (!open.remove(m.ts)) open.add(m.ts)
+        draw(false)
     }
 
     private fun edit(r: DayStory.Row) {
