@@ -102,6 +102,15 @@
             android:taskAffinity=""
             android:theme="@style/Panel" />
 
+        <!-- The day so far (or any other day) as a pop-up: Flick's timeline, opened up. -->
+        <activity
+            android:name=".DayPanelActivity"
+            android:excludeFromRecents="true"
+            android:exported="false"
+            android:launchMode="singleTask"
+            android:taskAffinity=""
+            android:theme="@style/Panel" />
+
         <!-- The 📝 check-in box. The keyboard's mic does the voice typing, so this app needs no mic access. -->
         <activity
             android:name=".NoteActivity"
@@ -158,7 +167,7 @@
             </intent-filter>
         </receiver>
 
-        <!-- Flick opens these two directly: the note entry, and the full panel (the centre of its Now wheel).
+        <!-- Flick opens these three directly: the note entry, the full panel (the centre of its Now wheel), and the day.
              Only an app holding DOING can, and only Flick's certificate gets it. -->
         <activity-alias
             android:name=".FlickNote"
@@ -177,6 +186,16 @@
             android:targetActivity=".PanelActivity">
             <intent-filter>
                 <action android:name="com.jono.nowwidget.action.PANEL" />
+                <category android:name="android.intent.category.DEFAULT" />
+            </intent-filter>
+        </activity-alias>
+        <activity-alias
+            android:name=".FlickDay"
+            android:exported="true"
+            android:permission="com.jono.nowwidget.permission.DOING"
+            android:targetActivity=".DayPanelActivity">
+            <intent-filter>
+                <action android:name="com.jono.nowwidget.action.DAY" />
                 <category android:name="android.intent.category.DEFAULT" />
             </intent-filter>
         </activity-alias>

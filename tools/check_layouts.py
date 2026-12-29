@@ -32,11 +32,12 @@ known=set().union(*ids.values())
 for i in set(re.findall(r'(?<!android\.)R\.id\.(\w+)',src)):
     if i not in known: print('UNKNOWN id',i); ok=False
 res={os.path.basename(f).rsplit('.',1)[0] for f in glob.glob(root+'/res/*/*')}
+txt=''.join(open(f).read() for f in glob.glob(root+'/res/**/*.xml',recursive=True))+open(root+'/AndroidManifest.xml').read()
+colors=set(re.findall(r'<color name="(\w+)"',txt))
 for kind,i in set(re.findall(r'(?<!android\.)R\.(layout|drawable|string|xml|color)\.(\w+)',src)):
     if kind=='string': continue
-    if i not in res: print('UNKNOWN res',kind,i); ok=False
-txt=''.join(open(f).read() for f in glob.glob(root+'/res/**/*.xml',recursive=True))+open(root+'/AndroidManifest.xml').read()
-colors=set(re.findall(r'<color name="(\w+)"',txt)); styles=set(re.findall(r'<style name="([\w.]+)"',txt))
+    if i not in (colors if kind=='color' else res): print('UNKNOWN res',kind,i); ok=False
+styles=set(re.findall(r'<style name="([\w.]+)"',txt))
 for c in set(re.findall(r'"@color/(\w+)"|>@color/(\w+)<',txt)):
     c=c[0] or c[1]
     if c not in colors: print('UNKNOWN color',c); ok=False

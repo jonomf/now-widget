@@ -138,7 +138,11 @@ class TimelineActivity : Activity() {
 
         val asked = intent.getLongExtra(EXTRA_DAY, -1L)
         if (asked >= 0L) day = DiaryDay.start(minOf(asked, System.currentTimeMillis()))
+        if (savedInstanceState == null) editFirst = intent.getLongExtra(EXTRA_ENTRY, -1L)
     }
+
+    /** The entry to open for editing as soon as the day shows (from the day panel); -1 for none. */
+    private var editFirst = -1L
 
     /** Opens the diary day containing [ms]. */
     private fun jump(ms: Long) {
@@ -168,6 +172,9 @@ class TimelineActivity : Activity() {
     override fun onResume() {
         super.onResume()
         draw()
+        val first = editFirst
+        editFirst = -1L
+        if (first > 0L) Store.spans(this, day, DiaryDay.add(day, 1)).firstOrNull { it.entry.id == first }?.let { edit(it.entry) }
     }
 
     private fun go(delta: Int) {
@@ -659,5 +666,7 @@ class TimelineActivity : Activity() {
     companion object {
         /** Open on the diary day containing this time (ms). */
         const val EXTRA_DAY = "day"
+        /** Open this entry (its id) for editing. */
+        const val EXTRA_ENTRY = "entry"
     }
 }

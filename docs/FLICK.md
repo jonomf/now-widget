@@ -83,4 +83,11 @@ Flick's certificate.
 
 The centre of Flick's Now wheel opens `com.jono.nowwidget.action.PANEL` (an activity, like NOTE; only from Flick): Now's full panel.
 
-NOTE and PANEL are aliases of Now's own screens, behind `com.jono.nowwidget.permission.DOING` (only Flick's certificate has it).
+## The day
+
+The centre of Flick's feeling ring (or a flick down in it) opens `com.jono.nowwidget.action.DAY` (an activity, like
+PANEL; only from Flick): the day so far as a pop-up timeline, with ‹ › to other days. Flick may send along its people's
+pictures, since Now has none: extra `pictures`, a Bundle of name → small WebP (about 96px; 60 at most, 400 KB together).
+Now matches them by name and keeps them only in memory.
+
+NOTE, PANEL and DAY are aliases of Now's own screens, behind `com.jono.nowwidget.permission.DOING` (only Flick's certificate has it).
