@@ -24,7 +24,7 @@ import com.jono.nowwidget.core.LinkKind
 import java.util.Calendar
 
 /**
- * The event box: something that happened ("just messaged Ted"), while what's on goes on. What it
+ * The event box: something that happened ("just messaged Sam"), while what's on goes on. What it
  * was (one activity), who, and a note; any of them will do. Adds a new one at now (or [EXTRA_AT]), or
  * changes the one in [EXTRA_MOMENT]. The keyboard stays down until the note is tapped.
  *

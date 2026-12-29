@@ -35,7 +35,7 @@ never waits for Now when it opens. Flick can also ask for a fresh copy: explicit
       "day": [                      // today so far (from 4am), oldest first, without idle stretches
         {"at": <ms>, "to": <ms> | null, "acts": [{"name", "emoji"}, …], "with": [{"name", "emoji"}, …],   // to: null = going on
          "mood": {"face": 4, "emoji": "🙂"} | null} ],
-      "events": [                   // today's one-off events, oldest first: "just messaged Ted", while what's on goes on
+      "events": [                   // today's one-off events, oldest first: "just messaged Sam", while what's on goes on
         {"at": <ms>, "act": {"name": "Phone", "emoji": "📱"} | null, "with": [{"name", "emoji"}, …], "note": "her new number" | null} ],
       "idle": <ms> | null,         // nothing on: since when
       "up": {                      // the planned step, or null: Flick's Up direction

@@ -54,7 +54,7 @@ data class DayMoment(
     val imported: Boolean = false,
     /** A tracker reading, as text ("😴 Woke", "🚶 Walk · 30 min"); blank for notes and feelings. */
     val tracker: String = "",
-    /** A one-off event, as text ("📱 Phone w [[Ted]]", links already written); blank for everything else. */
+    /** A one-off event, as text ("📱 Phone w [[Sam]]", links already written); blank for everything else. */
     val event: String = "",
     /**
      * Its entry's main note (see [EntryNote]), decided over the whole entry; null: not decided, so

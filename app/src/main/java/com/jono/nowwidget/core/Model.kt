@@ -72,7 +72,7 @@ object MomentKind {
     const val NOTE = "note"
     const val FEELING = "feeling"
     const val TRACKER = "tracker"
-    /** Something that happened at a moment while whatever was on went on ("just messaged Ted"); see [Events]. */
+    /** Something that happened at a moment while whatever was on went on ("just messaged Sam"); see [Events]. */
     const val EVENT = "event"
 }
 

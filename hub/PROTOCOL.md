@@ -55,7 +55,7 @@ Fields by kind (ids of other records are global ids; the "doing nothing" activit
   number tracker's value, a pick's minutes). A time tracker's time is the moment's `ts`. Notes and
   feelings never have these three keys. A device that doesn't know trackers can skip `tracker`
   records and moments of kind `tracker`; it must keep them if it rewrites the sheet (it never does).
-  An event (`kind` `event`) is something that happened at `ts` while whatever was on went on ("messaged Ted"):
+  An event (`kind` `event`) is something that happened at `ts` while whatever was on went on ("messaged Sam"):
   `refs` has at most one `["activity", <act id>]` (what it was) and a `["link", <person id>]` for each person,
   `text` its note (may be `""`), `entry` what was on then or null; `title` is `""`, `mood` null, `tags` `[]`. It never
   starts, ends or changes an entry and adds no time to anything. A device that doesn't know events skips them.

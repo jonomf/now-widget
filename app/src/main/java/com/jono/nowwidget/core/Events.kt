@@ -2,7 +2,7 @@ package com.jono.nowwidget.core
 
 /**
  * One-off events: something that happened at a moment while whatever was on went on ("just messaged
- * Ted, about the trip"). An event is a [Moment] of kind [MomentKind.EVENT]: what it was (an activity)
+ * Sam, about the trip"). An event is a [Moment] of kind [MomentKind.EVENT]: what it was (an activity)
  * and who it's about are its refs, its words are the text. It's never an entry, so it starts and ends
  * nothing and adds no time to any total. No Android in here.
  */
@@ -21,7 +21,7 @@ object Events {
     fun hasContent(actId: Long?, people: Collection<Long>, text: String): Boolean =
         actId != null || people.isNotEmpty() || EntryNote.clean(text).isNotEmpty()
 
-    /** "📱 Phone w Ted and Ana"; without an activity "w Ted"; with neither, "" (its words say it). */
+    /** "📱 Phone w Sam and Ana"; without an activity "w Sam"; with neither, "" (its words say it). */
     fun label(act: Act?, who: List<String>): String = listOf(
         act?.let { listOf(it.emoji.trim(), it.name.trim()).filter { s -> s.isNotEmpty() }.joinToString(" ") } ?: "",
         if (who.isEmpty()) "" else "w " + ObsidianDay.names(who),

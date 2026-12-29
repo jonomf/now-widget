@@ -10,7 +10,7 @@ import org.junit.Test
 class EventsTest {
     private val phone = Act(4, "Phone", "📱", 0, 0, true, "Life", false)
     private val chores = Act(5, "Chores", "🧹", 0, 1, true, "Life", false)
-    private val ted = Link(1, "Ted", LinkKind.PERSON, "", 0, false)
+    private val sam = Link(1, "Sam", LinkKind.PERSON, "", 0, false)
     private val ana = Link(2, "Ana", LinkKind.PERSON, "🦊", 1, false)
     private val contact = Tracker(9, "Contact", "🌱", TrackerKind.PICK, Garden.OPTIONS, "", 0, false, TrackerPreset.CONTACT)
 
@@ -23,8 +23,8 @@ class EventsTest {
         assertEquals(4L, m.actId)
         assertEquals(listOf(2L, 1L), m.linkIds)
         assertEquals("doing nothing isn't something that happened", emptyList<Any>(), Events.refs(IDLE, emptyList()))
-        assertEquals("📱 Phone w Ted and Ana", Events.label(phone, listOf("Ted", "Ana")))
-        assertEquals("w Ted", Events.label(null, listOf("Ted")))
+        assertEquals("📱 Phone w Sam and Ana", Events.label(phone, listOf("Sam", "Ana")))
+        assertEquals("w Sam", Events.label(null, listOf("Sam")))
         assertEquals("", Events.label(null, emptyList()))
         assertFalse(Events.hasContent(null, emptyList(), " \n"))
         assertTrue(Events.hasContent(null, listOf(1), ""))
@@ -35,11 +35,11 @@ class EventsTest {
         val texted = Moment(3, 5, MomentKind.TRACKER, "", "", null, null, trackerId = 9, value = "💬 Texted", refs = listOf("link" to 2L))
         val water = Moment(4, 6, MomentKind.TRACKER, "", "", null, null, trackerId = 8, amount = 1.0)
         val note = Moment(5, 7, MomentKind.NOTE, "", "hi", null, 7)
-        val s = Events.shown(listOf(event(1, 10, 4, listOf(1), " her new number "), texted, water, note, event(2, 20, null, emptyList(), "x")), listOf(phone), listOf(ted, ana), listOf(contact))
+        val s = Events.shown(listOf(event(1, 10, 4, listOf(1), " her new number "), texted, water, note, event(2, 20, null, emptyList(), "x")), listOf(phone), listOf(sam, ana), listOf(contact))
         assertEquals(listOf(3L, 1L, 2L), s.map { it.momentId })
         val ring = FlickRing.events(s)
         assertEquals(mapOf("at" to 5L, "act" to mapOf("name" to "Texted", "emoji" to "💬"), "with" to listOf(mapOf("name" to "Ana", "emoji" to "🦊")), "note" to null), ring[0])
-        assertEquals(mapOf("at" to 10L, "act" to mapOf("name" to "Phone", "emoji" to "📱"), "with" to listOf(mapOf("name" to "Ted", "emoji" to "")), "note" to "her new number"), ring[1])
+        assertEquals(mapOf("at" to 10L, "act" to mapOf("name" to "Phone", "emoji" to "📱"), "with" to listOf(mapOf("name" to "Sam", "emoji" to "")), "note" to "her new number"), ring[1])
         assertNull("only words", ring[2]["act"])
         assertEquals(emptyList<Any>(), FlickRing.build(1, null, null, true, listOf(phone), "x")["events"])
     }
@@ -64,10 +64,10 @@ class EventsTest {
         val d = DayData(
             1970, 1, 1,
             listOf(DaySpan(7, 5, "Chores", "🧹", "Life", nine, nine + 3_600_000L)),
-            listOf(DayMoment(nine + 600_000L, MomentKind.EVENT, 7, text = "her new number", event = "📱 Phone w [[Ted]]")), utc,
+            listOf(DayMoment(nine + 600_000L, MomentKind.EVENT, 7, text = "her new number", event = "📱 Phone w [[Sam]]")), utc,
         )
         val text = ObsidianDay.render(d)
-        assertTrue(text, text.contains("- 9a–10a 🧹 Chores\n\t- 9:10a 📱 Phone w [[Ted]] — her new number\n"))
+        assertTrue(text, text.contains("- 9a–10a 🧹 Chores\n\t- 9:10a 📱 Phone w [[Sam]] — her new number\n"))
         assertTrue("no time of its own", text.contains("- Life 1h"))
     }
 
