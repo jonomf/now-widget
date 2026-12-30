@@ -139,6 +139,15 @@ Unknown keys: both devices ignore a key they don't know. Builds from before cate
 keeps `parents`). An older phone that later changes that activity itself sends it without
 `parents`, which then wins as the newer version: update both before setting categories up.
 
+
+### People's pictures
+
+`doc`, id `jonodash:doc:faces/<16 hex digits>` (the start of the SHA-256 of the person's name in lowercase): a small square
+picture of a person, for Jono Dash. `c` is `{n, m, p}`: the name as in the log, `webp`, `png` or `jpeg`, and the picture in base64
+(96 px, about 4 KB; never over 30,000 bytes). The phone writes them from the ones Flick has, only for people in the log; it
+deletes one when its person leaves the log, and all of them when the setting is turned off. The deletion wins at once, and the
+picture itself goes from the sheet with the next compaction. Other `doc` records are Jono Dash's own.
+
 ## Merging
 
 For each `id`, the version with the highest `v` wins (ties: the higher `dev` string). A device
