@@ -26,6 +26,8 @@ The timing, as shares of the person's rhythms (core/Garden.kt `Tune`, to be tune
 - **Garden widget** (a second widget in Now): one cell per person, coloured by what they need: gold ready to pick, orange past bloom, khaki thirsty, brown dormant, pale blue resting, outlined in gold for a planned hang, greens for growing and budding. 1×1 shows dots; from 2×1 a summary line ("2 ready · 3 thirsty"); 2×2 adds a symbol per cell; then first letters; from about 4×4 names and a few words. Most ready first (top left), or fixed spots (a setting in the panel). It's drawn as one picture at its size.
 - **Tap it** for the garden, full screen: a card per person; **Garden** shows the plants themselves. Tap someone for Texted, Called, Hung out, Plan a hang, Rest and Rhythm. **Add people** lists the people you've linked in Now, most used first. Also in Now's settings: **People garden**.
 
+- **On Flick:** the first-touch widget has a bar with a plant per person on top (docs/FLICK.md, "The garden"). Tap one to open the garden on them.
+
 ## Still to come
 
 - Logging texts and calls from Flick's People folder, with undo.

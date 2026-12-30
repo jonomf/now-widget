@@ -259,6 +259,18 @@
             </intent-filter>
         </activity-alias>
 
+        <!-- The people garden, from the garden bar on Flick's first-touch widget (extra "person": on whom). -->
+        <activity-alias
+            android:name=".FlickGarden"
+            android:exported="true"
+            android:permission="com.jono.nowwidget.permission.DOING"
+            android:targetActivity=".GardenActivity">
+            <intent-filter>
+                <action android:name="com.jono.nowwidget.action.GARDEN" />
+                <category android:name="android.intent.category.DEFAULT" />
+            </intent-filter>
+        </activity-alias>
+
         <!-- Lets the Widget Updater find this app and tell it when a new build is out. -->
         <receiver
             android:name=".UpdateStatusReceiver"

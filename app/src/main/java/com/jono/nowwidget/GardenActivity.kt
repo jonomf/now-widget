@@ -2,6 +2,7 @@ package com.jono.nowwidget
 
 import android.app.Activity
 import android.content.Context
+import android.content.Intent
 import android.graphics.Canvas
 import android.graphics.Paint
 import android.graphics.Typeface
@@ -83,6 +84,26 @@ class GardenActivity : Activity() {
         actions = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(0, px(8), 0, 0) }
         root.addView(actions)
         setContentView(root)
+        if (savedInstanceState == null) show(intent)
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        show(intent) // onResume draws it
+    }
+
+    /** Someone tapped on Flick's garden bar: their card, with what you can do. */
+    private fun show(i: Intent?) {
+        val id = i?.getLongExtra(EXTRA_PERSON, 0L)?.takeIf { it > 0 } ?: return
+        selected = id
+        openPart = null
+        mode = Mode.CARDS
+    }
+
+    companion object {
+        /** The link id of who to open on. */
+        const val EXTRA_PERSON = "person"
     }
 
     override fun onResume() {

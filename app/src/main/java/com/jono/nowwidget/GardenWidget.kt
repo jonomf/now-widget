@@ -41,7 +41,7 @@ class GardenWidget : AppWidgetProvider() {
         private var pending: Runnable? = null
 
         /**
-         * Redraws every garden widget about a second after the last change, off the main thread (an
+         * Redraws every garden widget (and Flick's garden bar) about a second after the last change, off the main thread (an
          * import changes thousands of things in a row: it's drawn once). Never throws.
          */
         fun refresh(ctx: Context) {
@@ -62,8 +62,11 @@ class GardenWidget : AppWidgetProvider() {
             try {
                 val mgr = AppWidgetManager.getInstance(ctx)
                 val ids = mgr.getAppWidgetIds(ComponentName(ctx, GardenWidget::class.java))
-                if (ids.isEmpty()) return
+                val flick = FlickLink.takesGarden(ctx)
+                if (ids.isEmpty() && !flick) return
                 val people = GardenData.people(ctx)
+                if (flick) FlickLink.pushGarden(ctx, people)
+                if (ids.isEmpty()) return
                 val dm = ctx.resources.displayMetrics
                 // Drawn at up to 2.5× (the update has a size limit), shown scaled to fit.
                 val d = min(dm.density, 2.5f)

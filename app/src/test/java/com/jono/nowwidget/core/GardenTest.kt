@@ -141,6 +141,24 @@ class GardenTest {
     }
 
     @Test
+    fun whatFlickGets() {
+        val sam = Link(3, "Sam", LinkKind.PERSON, "", 0, false, garden = tend)
+        val s = Garden.state(tend, listOf(Touch(t0, Garden.HANG)), at(31.0))
+        val g = FlickGarden.build(at(31.0), List(30) { sam.copy(id = it + 1L) to s })
+        assertEquals(30L, g["count"])
+        val people = g["people"] as List<*>
+        assertEquals(FlickGarden.MOST, people.size)
+        assertEquals(
+            mapOf("id" to 1L, "name" to "Sam", "emoji" to "", "state" to "BLOOM", "hue" to Garden.hue("Sam").toLong(), "grown" to 10L),
+            people[0],
+        )
+        // A little later nothing looks different: nothing to send.
+        val later = FlickGarden.build(at(31.1), List(30) { sam.copy(id = it + 1L) to Garden.state(tend, listOf(Touch(t0, Garden.HANG)), at(31.1)) })
+        assertTrue(FlickRing.same(g, later))
+        assertTrue(FlickRing.json(g).contains("\"BLOOM\""))
+    }
+
+    @Test
     fun contactValuesAndTheLadder() {
         assertEquals(Garden.HANG, Garden.kindOf(Garden.valueOf(Garden.HANG)))
         assertEquals(Garden.CALL, Garden.kindOf(Garden.valueOf(Garden.CALL)))

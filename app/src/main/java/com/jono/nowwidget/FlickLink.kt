@@ -8,6 +8,7 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Build
 import com.jono.nowwidget.core.Events
+import com.jono.nowwidget.core.FlickGarden
 import com.jono.nowwidget.core.FlickRing
 import com.jono.nowwidget.core.IDLE
 import com.jono.nowwidget.core.LinkKind
@@ -21,6 +22,8 @@ import com.jono.nowwidget.core.LinkKind
 object FlickLink {
     const val PKG = "com.jono.flick"
     const val ACTION_RING = "com.jono.flick.action.RING"
+    /** The people garden, for the bar on Flick's first-touch widget. */
+    const val ACTION_GARDEN = "com.jono.flick.action.GARDEN"
     const val ACTION_RING_REQUEST = "com.jono.nowwidget.action.RING_REQUEST"
     const val ACTION_DOING = "com.jono.nowwidget.action.DOING"
     /** Opens Flick's "what are you doing?" ring. */
@@ -89,16 +92,45 @@ object FlickLink {
                 if (!force && FlickRing.same(lastSent, r)) return
                 lastSent = r
             }
-            val i = Intent(ACTION_RING).setPackage(PKG).putExtra("ring", FlickRing.json(r))
-            // Flick's receiver needs com.jono.flick.permission.RING (Now's certificate is its known signer);
-            // on Android 14+ Now also says who it is, so Flick can check.
-            if (Build.VERSION.SDK_INT >= 34) {
-                ctx.sendBroadcast(i, null, BroadcastOptions.makeBasic().setShareIdentityEnabled(true).toBundle())
-            } else {
-                ctx.sendBroadcast(i)
-            }
+            send(ctx, Intent(ACTION_RING).setPackage(PKG).putExtra("ring", FlickRing.json(r)))
         } catch (e: Exception) {
             // The next change sends it again.
+        }
+    }
+
+    /** The last garden sent, as [lastSent]. */
+    @Volatile private var lastGarden: Map<String, Any?>? = null
+
+    /** Whether the installed Flick has the garden bar. */
+    fun takesGarden(ctx: Context): Boolean = try {
+        installed(ctx) && ctx.packageManager.queryBroadcastReceivers(Intent(ACTION_GARDEN).setPackage(PKG), 0).isNotEmpty()
+    } catch (e: Exception) {
+        false
+    }
+
+    /** Sends the people garden to Flick when it changed ([force]: whatever it is). Never throws. */
+    fun pushGarden(ctx: Context, people: List<GardenData.Person>, force: Boolean = false) {
+        try {
+            val g = FlickGarden.build(System.currentTimeMillis(), people.map { it.link to it.state })
+            synchronized(this) {
+                if (!force && FlickRing.same(lastGarden, g)) return
+                lastGarden = g
+            }
+            send(ctx, Intent(ACTION_GARDEN).setPackage(PKG).putExtra("garden", FlickRing.json(g)))
+        } catch (e: Exception) {
+            // The next change sends it again.
+        }
+    }
+
+    /**
+     * Flick's receivers need com.jono.flick.permission.RING (Now's certificate is its known signer);
+     * on Android 14+ Now also says who it is, so Flick can check.
+     */
+    private fun send(ctx: Context, i: Intent) {
+        if (Build.VERSION.SDK_INT >= 34) {
+            ctx.sendBroadcast(i, null, BroadcastOptions.makeBasic().setShareIdentityEnabled(true).toBundle())
+        } else {
+            ctx.sendBroadcast(i)
         }
     }
 
@@ -127,7 +159,7 @@ object FlickLink {
     }
 }
 
-/** Flick's RING_REQUEST: a fresh ring, sent only to Flick (signed with its own key), whoever asks. */
+/** Flick's RING_REQUEST: a fresh ring and garden, sent only to Flick (signed with its own key), whoever asks. */
 class FlickReceiver : BroadcastReceiver() {
     override fun onReceive(ctx: Context, intent: Intent) {
         if (intent.action != FlickLink.ACTION_RING_REQUEST) return
@@ -138,6 +170,7 @@ class FlickReceiver : BroadcastReceiver() {
         Thread {
             try {
                 FlickLink.push(app, WidgetRenderer.snapshot(app), force = true)
+                if (FlickLink.takesGarden(app)) FlickLink.pushGarden(app, GardenData.people(app), force = true)
             } finally {
                 pending.finish()
             }

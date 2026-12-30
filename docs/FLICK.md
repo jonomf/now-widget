@@ -105,4 +105,18 @@ pictures, since Now has none: extra `pictures`, a Bundle of name → small WebP 
 Now matches them by name and keeps them in memory; those of people in its log also go to the hub, for Jono Dash
 (Settings → Hub → People's pictures; `hub/PROTOCOL.md`).
 
-NOTE, EVENT, TITLE, PANEL and DAY are aliases of Now's own screens, behind `com.jono.nowwidget.permission.DOING` (only Flick's certificate has it).
+## The garden
+
+Flick's first-touch widget has a bar with the people garden (docs/GARDEN.md) on top. Now sends it like the ring (same
+permission, only when it changed, and with every RING_REQUEST): `com.jono.flick.action.GARDEN`, extra `garden`:
+
+    {"v": 1, "at": <ms>, "count": 14,                // everyone in it; `people` has the first 24
+     "people": [{"id": 3, "name": "Sam", "emoji": "", // in the garden's own order (most ready first, or fixed spots)
+                 "state": "BLOOM|WILT|DORMANT|THIRSTY|PLAN|REST|BUD|GROW",
+                 "hue": 210,                          // the petals
+                 "grown": 7}]}                        // 0-10, towards a bloom
+
+Notes, dates and rhythms stay in Now. A tap opens `com.jono.nowwidget.action.GARDEN` (an activity, like PANEL), with the
+extra `person` (Long, the `id`) to open on someone.
+
+NOTE, EVENT, TITLE, PANEL, DAY and GARDEN are aliases of Now's own screens, behind `com.jono.nowwidget.permission.DOING` (only Flick's certificate has it).
