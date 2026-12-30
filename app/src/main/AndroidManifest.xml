@@ -140,6 +140,23 @@
             android:theme="@style/Panel"
             android:windowSoftInputMode="stateHidden|adjustResize" />
 
+        <!-- Share → Now: photos, onto the day's shelves in Jono Dash. -->
+        <activity
+            android:name=".SharePhotoActivity"
+            android:excludeFromRecents="true"
+            android:exported="true"
+            android:label="Now: put on a shelf"
+            android:taskAffinity=""
+            android:theme="@style/Panel"
+            android:windowSoftInputMode="stateHidden|adjustResize">
+            <intent-filter>
+                <action android:name="android.intent.action.SEND" />
+                <action android:name="android.intent.action.SEND_MULTIPLE" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:mimeType="image/*" />
+            </intent-filter>
+        </activity>
+
         <!-- "Which game?": what exactly it is that's on. -->
         <activity
             android:name=".TitleActivity"

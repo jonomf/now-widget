@@ -477,12 +477,22 @@ object HubSync {
         } catch (e: Exception) {
             parts.add("people's pictures not sent: " + (e.message ?: e.javaClass.simpleName))
         }
+        var photosLeft = false
+        try {
+            val p = PhotoSync.send(ctx, url, key, dev, cursor, epoch)
+            photosLeft = p.more
+            if (p.shelves > 0) parts.add("${p.shelves} photo" + (if (p.shelves == 1) "" else "s") + " for the shelves")
+            if (p.drive > 0) parts.add("${p.drive} full photo" + (if (p.drive == 1) "" else "s") + " to Drive")
+            PhotoSync.waitingForScript(ctx).takeIf { it > 0 }?.let { parts.add("$it full photo" + (if (it == 1) "" else "s") + " waiting: the hub's script needs updating to save them to Drive") }
+        } catch (e: Exception) {
+            parts.add("photos not sent: " + (e.message ?: e.javaClass.simpleName))
+        }
         HubPrefs.setResult(ctx, System.currentTimeMillis(), parts.joinToString(", "))
         if (applied > 0) WidgetRenderer.refresh(ctx)
         // More waiting, or changed while this ran (taps during a run don't schedule one): go again soon.
         // Days dirtied only by taking changes in settle on that next run, which finds nothing to send.
         again = when {
-            sent < out.size || more -> 10_000L
+            sent < out.size || more || photosLeft -> 10_000L
             // Something was kept back here: this phone's version goes out next.
             taken.resend -> DEBOUNCE_MS
             Store.dirtyDays(ctx, Store.HUB).isNotEmpty() || Store.stepsToSend(ctx).isNotEmpty() -> DEBOUNCE_MS
