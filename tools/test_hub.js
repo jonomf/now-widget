@@ -104,6 +104,15 @@ function makeWorld(code = CODE) {
     waitLock: () => { if (w.lockHeld) throw new Error('lock timeout'); w.lockHeld = true; },
     releaseLock: () => { w.lockHeld = false; },
   };
+  w.folders = [];
+  function folder(name) {
+    const f = { files: [], trashed: false, id: 'folder' + w.folders.length };
+    return Object.assign(f, {
+      getId: () => f.id, getName: () => name, getUrl: () => 'https://drive.google.com/' + f.id, isTrashed: () => f.trashed,
+      getFilesByName: n => { const hits = f.files.filter(x => x.name === n); return { hasNext: () => hits.length > 0, next: () => hits.shift() }; },
+      createFile: b => { const x = Object.assign({ getId: () => f.id + '-file' + f.files.indexOf(x) }, b); f.files.push(x); return x; },
+    });
+  }
   w.ctx = {
     SpreadsheetApp: { getActiveSpreadsheet: () => ss, flush: () => {}, openById: id => w.others[id] },
     PropertiesService: {
@@ -120,6 +129,8 @@ function makeWorld(code = CODE) {
     },
     Utilities: {
       getUuid: () => require('crypto').randomUUID(),
+      base64Decode: s => Array.from(Buffer.from(s, 'base64')),
+      newBlob: (bytes, type, name) => ({ bytes, type, name }),
       formatDate: (d) => d.toISOString().slice(0, 16).replace('T', ' '),
     },
     Session: { getScriptTimeZone: () => 'UTC' },
@@ -129,6 +140,10 @@ function makeWorld(code = CODE) {
       getProjectTriggers: () => w.triggers.map(fn => ({ getHandlerFunction: () => fn })),
       deleteTrigger: t => { w.triggers = w.triggers.filter(fn => fn !== t.getHandlerFunction()); },
       WeekDay: { SUNDAY: 'SUNDAY' },
+    },
+    DriveApp: {
+      createFolder: n => { const f = folder(n); w.folders.push(f); return f; },
+      getFolderById: id => { const f = w.folders.find(x => x.getId() === id); if (!f) throw new Error('no such folder'); return f; },
     },
     JSON, Math, Number, String, Array, Map, Date, Error,
   };
@@ -561,6 +576,28 @@ test('importBackplanData copies tabs into empty ones only', () => {
   assert.deepStrictEqual(tabs.Places, [['home', '1 A St', '']]);
   assert.deepStrictEqual(tabs.Lists, [['mine', 'Kept']]);
   assert.ok(!/1 A St|Keys/.test(w.logged), 'the log message names no values');
+});
+
+test('a photo is saved once, in one private folder, without touching the log or waiting for it', () => {
+  const w = makeWorld();
+  const photo = { id: 'u', name: '2026-06-10 11.45 Walk u.jpg', type: 'image/jpeg', data: Buffer.from('pretend').toString('base64') };
+  w.lockHeld = true;
+  const a = w.post({ photo, since: 0, limit: 1, epoch: 0 });
+  assert.ok(a.ok && a.file);
+  assert.strictEqual(w.post({ photo }).file, a.file, 'sent again: the same file');
+  assert.strictEqual(w.folders.length, 1);
+  assert.strictEqual(Buffer.from(w.folders[0].files[0].bytes).toString(), 'pretend');
+  assert.strictEqual(w.log().rows.length, 1, 'only the header');
+  w.folders[0].trashed = true;
+  assert.ok(w.post({ photo }).ok);
+  assert.strictEqual(w.folders.length, 2, 'the folder was thrown away: a new one');
+});
+
+test('a photo needs the key, and has to be one', () => {
+  const w = makeWorld();
+  assert.strictEqual(w.post({ key: 'x', photo: { name: 'a.jpg', type: 'image/jpeg', data: 'aa' } }).error, 'wrong key');
+  assert.strictEqual(w.post({ photo: { name: 'a.html', type: 'text/html', data: 'aa' } }).ok, false);
+  assert.strictEqual(w.folders.length, 0);
 });
 
 module.exports = { makeWorld, Device };

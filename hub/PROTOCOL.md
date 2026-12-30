@@ -146,7 +146,21 @@ keeps `parents`). An older phone that later changes that activity itself sends i
 picture of a person, for Jono Dash. `c` is `{n, m, p}`: the name as in the log, `webp`, `png` or `jpeg`, and the picture in base64
 (96 px, about 4 KB; never over 30,000 bytes). The phone writes them from the ones Flick has, only for people in the log; it
 deletes one when its person leaves the log, and all of them when the setting is turned off. The deletion wins at once, and the
-picture itself goes from the sheet with the next compaction. Other `doc` records are Jono Dash's own.
+picture itself goes from the sheet with the next compaction. Other `doc` records are Jono Dash's own, except photos.
+
+### Photos
+
+Shared to Now on the phone, shown on Jono Dash's shelves.
+
+- `doc`, id `jonodash:doc:photos/<uuid>`: a small copy. `c` is `{ts, w, h, m, p, t}`: the moment it belongs to (when it was
+  taken, or when it was shared: it goes with whatever was on then), its size in pixels (480 at most), `webp`, `png` or `jpeg`,
+  the picture in base64 (26,000 bytes at most) and a few words (left out when there are none).
+- `doc`, id `jonodash:doc:photos/<uuid>/full`: `c` is `{ts, f}`, `f` the full photo's file id in Drive. A record of its own, so it
+  arriving late never brings back a photo that was taken off a shelf (which deletes both records; the file in Drive stays).
+- The full photo goes through the hub's script: a request with `photo: {id, name, type, data}` (base64), answered `{ok, file}`. It's
+  saved in a private folder, "Now photos"; the same `name` again answers the same file. A script from before this answers as to an
+  empty sync, without `file`: the phone keeps the full photo until the script is updated. Send `since`, `limit: 1` and `epoch` along.
+- Both copies are re-made from the pixels, so a photo's location isn't in them.
 
 ## Merging
 

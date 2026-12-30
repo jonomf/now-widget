@@ -25,6 +25,12 @@
  *  - Optional: run "turnOnWeeklyCompaction" once (Sunday around 4am; it skips a week when there's
  *    little to gain). "turnOffWeeklyCompaction" stops it.
  *
+ * Photos shared to Now are saved in a private folder of your Drive, "Now photos":
+ *  - Updating a hub from before photos: paste this file over the old one and save, choose
+ *    "allowPhotos" at the top and click Run, and allow access when asked. Only then deploy a new
+ *    version (Manage deployments, as above). In that order: a version deployed before you allowed
+ *    access stops answering your devices until you do.
+ *
  * Backplan data (places, routines, lists, plans, trips) lives in its own tabs (see "Backplan data"
  * below). To fill them once from another sheet: put that sheet's link in IMPORT_FROM, choose
  * "importBackplanData" at the top and click Run, then set IMPORT_FROM back to ''.
@@ -51,6 +57,9 @@ function doPost(e) {
   const props = PropertiesService.getScriptProperties();
   const key = props.getProperty('KEY');
   if (!key || req.key !== key) return reply({ ok: false, error: 'wrong key' });
+
+  // A photo for Drive has nothing to do with the log: no lock, so a big one never holds up a sync.
+  if (req.photo) return reply(savePhoto(props, req.photo));
 
   const lock = LockService.getScriptLock();
   // A compaction holds the lock for a while: say so rather than fail with an error page.
@@ -328,6 +337,46 @@ function fit(r) {
 
 function reply(o) {
   return ContentService.createTextOutput(JSON.stringify(o)).setMimeType(ContentService.MimeType.JSON);
+}
+
+// ------------------------------------------------------------------ photos
+
+const PHOTO_FOLDER = 'Now photos';
+
+/** Run once from the editor: makes the folder, which is when Google asks for access to Drive. */
+function allowPhotos() {
+  const f = photoFolder(PropertiesService.getScriptProperties());
+  Logger.log('Photos go to "' + f.getName() + '" in your Drive: ' + f.getUrl());
+}
+
+/** The folder, wherever it was moved or whatever it's called now; a new one if it's gone. Private, as anything new in Drive. */
+function photoFolder(props) {
+  const id = props.getProperty('PHOTOS');
+  if (id) {
+    try {
+      const f = DriveApp.getFolderById(id);
+      if (!f.isTrashed()) return f;
+    } catch (err) {
+      // Deleted for good.
+    }
+  }
+  const f = DriveApp.createFolder(PHOTO_FOLDER);
+  props.setProperty('PHOTOS', f.getId());
+  return f;
+}
+
+/** { id, name, type, data (base64) } → { file }: its id in Drive. Sent again (the answer got lost), it's the same file. */
+function savePhoto(props, p) {
+  const name = String(p.name || '').slice(0, 200);
+  if (!name || !/^image\/(jpeg|png|webp)$/.test(String(p.type)) || typeof p.data !== 'string' || !p.data) return { ok: false, error: 'not a photo' };
+  try {
+    const folder = photoFolder(props);
+    const had = folder.getFilesByName(name);
+    const file = had.hasNext() ? had.next() : folder.createFile(Utilities.newBlob(Utilities.base64Decode(p.data), p.type, name));
+    return { ok: true, file: file.getId() };
+  } catch (err) {
+    return { ok: false, error: 'couldn\'t save the photo to Drive: ' + (err && err.message || err) };
+  }
 }
 
 // ------------------------------------------------------------------ Backplan data
