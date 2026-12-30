@@ -32,7 +32,8 @@ import kotlin.math.min
  * and the feelings and notes along the way. ‹ and › go to other days; a tap on something opens it in the
  * full timeline to change it. Tap outside to close.
  *
- * Flick opens it (docs/FLICK.md, "The day") and sends its people's pictures along; they're only kept in memory.
+ * Flick opens it (docs/FLICK.md, "The day") and sends its people's pictures along; they're only kept in memory
+ * here, and passed on to the hub for Jono Dash ([FaceSync]).
  */
 class DayPanelActivity : Activity() {
     private lateinit var card: LinearLayout
@@ -55,7 +56,7 @@ class DayPanelActivity : Activity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        takePictures(intent)
+        takePictures(this, intent)
         savedInstanceState?.getLong(KEY_DAY)?.takeIf { it > 0 }?.let { day = it }
 
         val m = windowManager.currentWindowMetrics
@@ -110,7 +111,7 @@ class DayPanelActivity : Activity() {
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
-        takePictures(intent)
+        takePictures(this, intent)
         day = Fmt.today()
         draw(true)
     }
@@ -339,13 +340,14 @@ class DayPanelActivity : Activity() {
 
         fun picture(name: String): Bitmap? = pictures.let { p -> Faces.match(name, p.keys)?.let { p[it] } }
 
-        private fun takePictures(i: Intent?) {
+        private fun takePictures(ctx: Context, i: Intent?) {
             val b = runCatching { i?.getBundleExtra(EXTRA_PICTURES) }.getOrNull() ?: return
             pictures = runCatching {
                 b.keySet().take(MAX_PICTURES).mapNotNull { name ->
                     b.getByteArray(name)?.let { BitmapFactory.decodeByteArray(it, 0, it.size) }?.let { name to it }
                 }.toMap()
             }.getOrDefault(pictures)
+            runCatching { FaceSync.take(ctx, b.keySet().take(MAX_PICTURES).mapNotNull { n -> b.getByteArray(n)?.let { n to it } }.toMap()) }
         }
     }
 }

@@ -219,6 +219,7 @@ object HubSync {
     /** A different hub: forget what the old one was sent and taken from it. */
     fun forget(ctx: Context) {
         Store.forgetHub(ctx)
+        FaceSync.forget(ctx)
         HubPrefs.setCursor(ctx, 0L, 0L)
     }
 
@@ -469,6 +470,13 @@ object HubSync {
         if (skipped > 0) parts.add("$skipped not taken in (made on another install, or they point at something this phone doesn't have)")
         if (taken.kept.isNotEmpty()) parts.add("from other devices, " + taken.kept.distinct().take(3).joinToString("; ") + (if (taken.kept.distinct().size > 3) "; …" else ""))
         if (sent < out.size || more) parts.add("more to do next time")
+        // People's pictures, last and by themselves: whatever goes wrong with them, the log is in step.
+        try {
+            val n = FaceSync.send(ctx, url, key, dev, cursor, epoch)
+            if (n > 0) parts.add("$n of people's pictures for Jono Dash")
+        } catch (e: Exception) {
+            parts.add("people's pictures not sent: " + (e.message ?: e.javaClass.simpleName))
+        }
         HubPrefs.setResult(ctx, System.currentTimeMillis(), parts.joinToString(", "))
         if (applied > 0) WidgetRenderer.refresh(ctx)
         // More waiting, or changed while this ran (taps during a run don't schedule one): go again soon.

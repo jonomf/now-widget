@@ -38,6 +38,7 @@ class HubSection(private val a: Activity) {
     }
     private val connect = Button(a)
     private val on = Switch(a)
+    private val faces = Switch(a)
     private val syncNow = Button(a)
     private val disconnect = Button(a)
     private var drawing = false
@@ -90,6 +91,15 @@ class HubSection(private val a: Activity) {
             refresh()
         }
         view.addView(on)
+        faces.text = "People's pictures, for Jono Dash"
+        faces.textSize = 16f
+        faces.setPadding(0, a.dp(10), 0, a.dp(4))
+        faces.setOnCheckedChangeListener { _, v -> if (!drawing) FaceSync.setOn(a, v) }
+        view.addView(faces)
+        view.addView(a.note(
+            "Small copies of Flick's pictures of the people in your log go to the hub sheet when you open the day from Flick. " +
+                "Anyone with the sheet or its key can see them. Turning this off deletes them from the hub."
+        ))
         syncNow.text = "Sync now"
         syncNow.setOnClickListener { HubSync.syncNow(a) }
         view.addView(syncNow)
@@ -249,6 +259,8 @@ class HubSection(private val a: Activity) {
         url.hint = if (connected) "New web app URL (to change hubs)" else "Web app URL (ends in /exec)"
         on.isEnabled = connected
         on.isChecked = HubPrefs.on(a)
+        faces.isEnabled = connected && HubPrefs.on(a)
+        faces.isChecked = FaceSync.on(a)
         syncNow.isEnabled = connected && HubPrefs.on(a) && !HubSync.busy
         disconnect.isEnabled = connected
         val restoring = HubPrefs.restoreState(a)
