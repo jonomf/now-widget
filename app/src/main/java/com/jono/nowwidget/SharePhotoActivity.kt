@@ -28,7 +28,8 @@ import com.jono.nowwidget.core.IDLE
  * when each was taken, or at what's on now. Nothing is kept until Put it there is tapped. See [PhotoSync].
  */
 class SharePhotoActivity : Activity() {
-    private class Photo(val bitmap: Bitmap, val taken: Long?)
+    /** [preview]: small. The full one is read again when it's saved, one at a time: ten at once wouldn't fit in memory. */
+    private class Photo(val uri: Uri, val preview: Bitmap, val taken: Long?)
 
     private var dialog: AlertDialog? = null
     private var photos: List<Photo> = emptyList()
@@ -79,13 +80,14 @@ class SharePhotoActivity : Activity() {
                 HubPhotos.takenAt(e.getAttribute(ExifInterface.TAG_DATETIME_ORIGINAL), e.getAttribute(ExifInterface.TAG_OFFSET_TIME_ORIGINAL), now)
             }
         }.getOrNull()
-        // Turned the right way up by the decoder, and only as big as what's kept.
-        val b = ImageDecoder.decodeBitmap(ImageDecoder.createSource(ctx.contentResolver, u)) { d, info, _ ->
-            val (w, h) = HubPhotos.fit(info.size.width, info.size.height, HubPhotos.FULL_SIDE)
-            d.setTargetSize(w, h)
-            d.allocator = ImageDecoder.ALLOCATOR_SOFTWARE
-        }
-        return Photo(b, taken)
+        return Photo(u, decode(ctx, u, HubPhotos.SMALL_SIDE), taken)
+    }
+
+    /** Turned the right way up by the decoder, its longest side [side] at most. */
+    private fun decode(ctx: Context, u: Uri, side: Int): Bitmap = ImageDecoder.decodeBitmap(ImageDecoder.createSource(ctx.contentResolver, u)) { d, info, _ ->
+        val (w, h) = HubPhotos.fit(info.size.width, info.size.height, side)
+        d.setTargetSize(w, h)
+        d.allocator = ImageDecoder.ALLOCATOR_SOFTWARE
     }
 
     /** What was on at [ts], as its emoji and name; null when nothing was. */
@@ -106,9 +108,9 @@ class SharePhotoActivity : Activity() {
 
         val pics = LinearLayout(this).apply { gravity = Gravity.CENTER_VERTICAL }
         photos.forEach { p ->
-            val (w, h) = HubPhotos.fit(p.bitmap.width, p.bitmap.height, dp(150))
+            val (w, h) = HubPhotos.fit(p.preview.width, p.preview.height, dp(150))
             pics.addView(ImageView(this).apply {
-                setImageBitmap(Bitmap.createScaledBitmap(p.bitmap, w, h, true))
+                setImageBitmap(Bitmap.createScaledBitmap(p.preview, w, h, true))
                 contentDescription = "Photo"
             }, LinearLayout.LayoutParams(w, h).apply { marginEnd = dp(8) })
         }
@@ -168,13 +170,19 @@ class SharePhotoActivity : Activity() {
 
     private fun save(button: android.view.View, now: Long) {
         button.isEnabled = false
+        // The photos can only be read while this is open.
+        dialog?.setCancelable(false)
+        dialog?.getButton(DialogInterface.BUTTON_NEGATIVE)?.isEnabled = false
         val app = applicationContext
         val caption = text
-        val todo = photos.map { p -> p.bitmap to (p.taken?.takeIf { whenTaken } ?: now) }
+        val todo = photos.map { p -> p.uri to (p.taken?.takeIf { whenTaken } ?: now) }
         val what = todo.map { (_, ts) -> on(ts)?.second.orEmpty() }
         Thread {
             // The words go with the first one.
-            val n = todo.withIndex().count { (i, x) -> runCatching { PhotoSync.add(app, x.first, x.second, if (i == 0) caption else "", what[i]) }.getOrDefault(false) }
+            val n = todo.withIndex().count { (i, x) -> runCatching {
+                val full = decode(app, x.first, HubPhotos.FULL_SIDE)
+                PhotoSync.add(app, full, x.second, if (i == 0) caption else "", what[i]).also { full.recycle() }
+            }.getOrDefault(false) }
             if (n > 0) HubSync.syncNow(app)
             runOnUiThread {
                 Toast.makeText(app, if (n == todo.size) "On the shelf" else "$n of ${todo.size} saved", Toast.LENGTH_SHORT).show()
