@@ -28,9 +28,10 @@ Drive holds the working data. Obsidian stays in the loop: whatever he does in an
 | Logs time with someone | The log entry | A line that links to that person's note |
 | Cooks or saves a recipe, plans a trip, logs his day | The full record | A readable list of it |
 
-- **Data flows one way**, from Drive to Obsidian. Apps write readable lists there and never read them back as data. They may look up note names, to link to them.
-- **His own writing starts and stays in Obsidian.** That includes real notes about people: they never go in the hub sheet.
-- **Lists belong beside the notes he has kept for years** on the same subject, linked to them, not in a separate corner.
+- **It flows both ways.** What he does in an app reaches his notes, and what he writes in his notes reaches the apps: a movie added or ticked in Obsidian shows up in Jono Dash.
+- **Apps write in the notes he already keeps**, in a section of their own under a heading with `#ai-gen`, such as `# From Jono Dash #ai-gen`. Everything outside that section is his and is never changed.
+- **Only what he changed counts.** When reading his notes, compare them with last time. Never undo something because a line is missing or old, and never read the app's own lines back as his.
+- **His own writing starts and stays in Obsidian.** Real notes about people never go in the hub sheet.
 - **Drive is readable too.** The hub's `log` tab is for syncing; its script fills plain tabs from it.
 - **There is a copy outside Google.** A scheduled script on the laptop saves the sheets as CSV files, outside the vault.
 
@@ -51,7 +52,8 @@ If an answer is no, say so to Jono before building, and write the gap in the pla
 - Claude never writes prose there. The prose is Jono's.
 - Generated content is lists meant for him to read, tagged `#ai-gen`.
 - No JSON, logs, ids, hashes, sync files or raw data.
-- Never change a note he has written in. Embed the generated list note instead.
+- In a note he has written, an app may only add and update its own `#ai-gen` section. Keep a copy first, and check that the rest is unchanged.
+- For movies, `core/MovieNotes.kt` and `MovieSync.kt` in `now-widget` do this. Build on them for books and the rest.
 
 ## Git
 

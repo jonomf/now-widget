@@ -30,6 +30,11 @@ class ObsidianSection(private val a: Activity) {
     private lateinit var rescan: Button
     private lateinit var stop: Button
     private lateinit var imported: Switch
+    private lateinit var movies: Switch
+    private val movieStatus = TextView(a).apply {
+        textSize = 14f
+        setPadding(0, a.dp(2), 0, a.dp(8))
+    }
     private lateinit var byPhone: TextView
     private lateinit var byPc: TextView
     private val writer = TextView(a).apply {
@@ -45,7 +50,7 @@ class ObsidianSection(private val a: Activity) {
         view.addView(a.heading("Obsidian"))
         view.addView(a.note(
             "Writes one note per day, like 2026-11-17 (now), into your vault, so your log shows up next to your daily notes. " +
-                "It only ever writes its own (now) notes (and a (now week) list on Sundays), and never reads them back. Everything stays on this phone and Obsidian Sync carries it on."
+                "It only ever writes its own (now) notes (and a (now week) list on Sundays), and never reads them back. Movies, below, are the one exception, and off until you turn them on. Everything stays on this phone and Obsidian Sync carries it on."
         ))
         pick = button("Choose vault folder") { choose() }
         view.addView(pick)
@@ -86,13 +91,27 @@ class ObsidianSection(private val a: Activity) {
             "Off: days that only have Daylio check-ins (2019 to 2021) stay in the app. If you turn it on, tap Write all days to make those notes."
         ))
 
+        movies = Switch(a).apply {
+            text = "Movies: keep my notes and Jono Dash in step"
+            textSize = 16f
+            isChecked = MovieSync.on(a)
+            setPadding(0, a.dp(10), 0, a.dp(10))
+            setOnCheckedChangeListener { _, on -> if (on != MovieSync.on(a)) setMovies(on) }
+        }
+        view.addView(movies)
+        view.addView(a.note(
+            "Both ways, at each hub sync. A movie you add or tick in [[Movies]] or [[Movies I've Seen]] changes in Jono Dash. " +
+                "What you change in Jono Dash is listed at the end of those notes, under \"From Jono Dash #ai-gen\". The rest of each note is never touched."
+        ))
+        view.addView(movieStatus)
+
         view.addView(a.label("Add this line to your daily note template"))
         copyLine(DAILY_LINE)
         view.addView(a.note("Put it where you want the day's list in the note that \"Daily notes: Open today's daily note\" makes; Obsidian fills in the date."))
 
         view.addView(a.label("Add this line to your _templates/index template"))
         copyLine(TEMPLATE_LINE)
-        view.addView(a.note("Put it where the (VRChat) note is embedded. The app never edits your templates or your own notes."))
+        view.addView(a.note("Put it where the (VRChat) note is embedded. The app never edits your templates, or your own notes except for the movies section above."))
         refresh()
     }
 
@@ -163,6 +182,9 @@ class ObsidianSection(private val a: Activity) {
         rescan.isEnabled = on && idle
         stop.isEnabled = on
         imported.isChecked = Prefs.exportImported(a)
+        movies.isChecked = MovieSync.on(a)
+        movies.isEnabled = on || MovieSync.on(a)
+        movieStatus.text = if (!MovieSync.on(a)) "" else MovieSync.status(a).ifBlank { "Starts at the next sync." }
     }
 
     /**
@@ -226,6 +248,35 @@ class ObsidianSection(private val a: Activity) {
                 }
                 .show()
         }
+    }
+
+    /** It writes in his own notes, so it's asked first, and needs the hub. */
+    private fun setMovies(v: Boolean) {
+        if (v && !HubSync.configured(a)) {
+            AlertDialog.Builder(a).setTitle("Set up the hub first").setMessage("The movies come from Jono Dash through the hub: connect it in Settings → Hub.").setPositiveButton("OK", null).show()
+            refresh()
+            return
+        }
+        if (!v) {
+            MovieSync.setOn(a, false)
+            refresh()
+            return
+        }
+        AlertDialog.Builder(a)
+            .setTitle("Write in your movie notes?")
+            .setMessage(
+                "Now adds a section at the end of \"Movies\" and \"Movies I've Seen\" with what you change in Jono Dash, and keeps it up to date. " +
+                    "It never changes your own lines, and it keeps a copy of each note from before its last change.\n\n" +
+                    "Your notes are taken as they are today: what you add or tick from now on goes to Jono Dash."
+            )
+            .setNegativeButton("Cancel") { _, _ -> refresh() }
+            .setOnCancelListener { refresh() }
+            .setPositiveButton("Turn on") { _, _ ->
+                MovieSync.setOn(a, true)
+                HubSync.syncNow(a)
+                refresh()
+            }
+            .show()
     }
 
     private fun stamp(ms: Long): String = Fmt.day(ms) + ", " + Fmt.time(a, ms)

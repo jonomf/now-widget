@@ -220,6 +220,7 @@ object HubSync {
     fun forget(ctx: Context) {
         Store.forgetHub(ctx)
         FaceSync.forget(ctx)
+        MovieSync.forget(ctx)
         HubPrefs.setCursor(ctx, 0L, 0L)
     }
 
@@ -486,6 +487,11 @@ object HubSync {
             PhotoSync.waitingForScript(ctx).takeIf { it > 0 }?.let { parts.add("$it full photo" + (if (it == 1) "" else "s") + " waiting: the hub's script needs updating to save them to Drive") }
         } catch (e: Exception) {
             parts.add("photos not sent: " + (e.message ?: e.javaClass.simpleName))
+        }
+        try {
+            MovieSync.run(ctx, url, key, dev, cursor, epoch).takeIf { it.isNotEmpty() }?.let { parts.add(it) }
+        } catch (e: Exception) {
+            parts.add("movie notes: " + (e.message ?: e.javaClass.simpleName))
         }
         HubPrefs.setResult(ctx, System.currentTimeMillis(), parts.joinToString(", "))
         if (applied > 0) WidgetRenderer.refresh(ctx)
